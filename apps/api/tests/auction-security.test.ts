@@ -212,6 +212,8 @@ describe("Lance Pro — Concurrency, Idempotency & Security Hardening", () => {
     const loser = await createVerifiedUser(5);
     const winner = await createVerifiedUser(5);
     const auctionId = await createLiveAuction(60);
+    // Meta baixa (R$ 1): dois lances pagos batem a meta, então o encerramento com vencedor é permitido.
+    await pool.query("UPDATE auctions SET target_revenue_cents = 100 WHERE id = $1", [auctionId]);
 
     await placeBid({
       auctionId,

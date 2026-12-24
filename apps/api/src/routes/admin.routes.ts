@@ -40,7 +40,7 @@ import { pool, withTransaction } from "../db/pool.js";
 import { gatewayRegistry } from "../gateways/gateway.registry.js";
 import { requireAdmin } from "../middleware/auth.js";
 import { wsHub } from "../realtime/ws-hub.js";
-import { finishAuctionNow, getAuctionDtoById } from "../services/auction-engine.service.js";
+import { AuctionError, finishAuctionNow, getAuctionDtoById } from "../services/auction-engine.service.js";
 import { fillLiveSlotsFromQueue, listQueue, nextQueuePosition, repeatAuction } from "../services/auction-queue.service.js";
 import { createTelegramLinkCode, getTelegramStatus, unlinkTelegram } from "../services/telegram.service.js";
 import {
@@ -497,7 +497,8 @@ adminRouter.post("/auctions", async (req, res) => {
       queuePos !== null ? true : d.timeTbd,
       queuePos !== null ? null : d.scheduledFor || null,
       d.openingSeconds ?? Math.max(d.timerSeconds, 60),
-      d.autoExtendEnabled,
+      // A trava nasce SEMPRE ligada: cliente real nunca arremata sem bater a meta.
+      true,
       d.revenueMultiplier,
       d.targetRevenueCents,
       maxDur,
@@ -774,6 +775,8 @@ adminRouter.patch("/auctions/:id/control", async (req, res) => {
       }
 
       const nextAutoExtend = d.autoExtendEnabled ?? Boolean(cur.auto_extend_enabled);
+      // Pausar a trava é seguro: o encerramento nunca entrega a cliente real abaixo da meta
+      // (religa a trava sozinho). A pausa só serve para gravações e ajustes.
       const nextDemoUserId =
         d.demoWinnerUserId === undefined
           ? (cur.demo_winner_user_id ? String(cur.demo_winner_user_id) : null)
@@ -874,7 +877,16 @@ adminRouter.post("/auctions/:id/finish-now", async (req, res) => {
     res.status(409).json({ error: "Apenas disputas ao vivo podem ser encerradas manualmente." });
     return;
   }
-  const dto = await finishAuctionNow(auctionId);
+  let dto: Awaited<ReturnType<typeof finishAuctionNow>>;
+  try {
+    dto = await finishAuctionNow(auctionId);
+  } catch (err) {
+    if (err instanceof AuctionError) {
+      res.status(err.statusCode).json({ error: err.message, code: err.code });
+      return;
+    }
+    throw err;
+  }
   if (!dto) {
     res.status(409).json({ error: "Não foi possível encerrar a disputa." });
     return;
@@ -949,6 +961,13 @@ adminRouter.delete("/auctions/:id", async (req, res) => {
       );
       await client.query(
         `UPDATE payments SET status = 'expired' WHERE auction_id = $1 AND status = 'pending'`,
+        [auctionId]
+      );
+      // Lances vão para o arquivo antes (prova de uso dos lances num MED).
+      await client.query(
+        `INSERT INTO bids_archive (bid_id, auction_id, user_id, data, reason)
+         SELECT b.id, b.auction_id, b.user_id, to_jsonb(b), 'auction_deleted'
+         FROM bids b WHERE b.auction_id = $1`,
         [auctionId]
       );
       await client.query(`DELETE FROM auctions WHERE id = $1`, [auctionId]);

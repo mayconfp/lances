@@ -101,8 +101,8 @@ describe("Pagamentos Veno + correções do code review", () => {
   async function createLiveAuction(productId: string) {
     const r = await pool.query(
       `INSERT INTO auctions (product_id, status, price_cents, bid_increment_cents, bid_cost_tokens,
-                             timer_seconds, time_tbd, starts_at, ends_at)
-       VALUES ($1, 'live', 0, 1, 1, 15, FALSE, NOW(), NOW() + INTERVAL '60 seconds')
+                             timer_seconds, time_tbd, starts_at, ends_at, target_revenue_cents)
+       VALUES ($1, 'live', 0, 1, 1, 15, FALSE, NOW(), NOW() + INTERVAL '60 seconds', 100)
        RETURNING id`,
       [productId]
     );

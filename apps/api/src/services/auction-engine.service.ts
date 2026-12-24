@@ -4,6 +4,7 @@ import type pg from "pg";
 import { isPgUniqueViolation } from "../core/errors.js";
 import { pool, withTransaction } from "../db/pool.js";
 import { wsHub } from "../realtime/ws-hub.js";
+import { isAuctionTargetReached } from "./auction-meta.js";
 import { AUCTION_SELECT_SQL, mapAuctionRow, mapBidRow } from "./mappers.js";
 import { getPlatformSettings } from "./settings.service.js";
 
@@ -344,28 +345,13 @@ export async function placeBid(input: {
           `SELECT retail_price_cents FROM products WHERE id = $1`,
           [auctionRow.product_id]
         );
-        const retailCents = Number(prodRes.rows[0]?.retail_price_cents || 0);
-        const manualTarget = Number(auctionRow.target_revenue_cents || 0);
-        const mult = Number(auctionRow.revenue_multiplier ?? 5);
-        const targetCents =
-          manualTarget > 0 ? manualTarget : Math.round(retailCents * mult);
-        const paidSumRes = await client.query(
-          `SELECT COALESCE(SUM(
-             CASE
-               WHEN b.paid_spent > 0 OR b.bonus_spent > 0 OR b.courtesy_spent > 0 THEN b.paid_spent
-               WHEN b.token_bucket = 'paid' THEN $2::int
-               ELSE 0
-             END
-           ), 0)::int AS paid_tokens_spent
-           FROM bids b
-           JOIN users u ON u.id = b.user_id
-           WHERE b.auction_id = $1
-             AND u.email NOT LIKE '%@sys.internal'
-             AND u.is_influencer = FALSE`,
-          [input.auctionId, cost]
-        );
-        const realRevenueCents = Number(paidSumRes.rows[0]?.paid_tokens_spent || 0) * 100;
-        if (realRevenueCents >= targetCents) {
+        // Mesma regra de meta da trava e do encerramento (auction-meta.ts).
+        const meta = await isAuctionTargetReached(client, {
+          ...auctionRow,
+          id: input.auctionId,
+          retail_price_cents: prodRes.rows[0]?.retail_price_cents,
+        });
+        if (meta.reached) {
           await client.query(
             `UPDATE auctions SET auto_extend_enabled = FALSE WHERE id = $1`,
             [input.auctionId]
@@ -559,9 +545,10 @@ async function finalizeAuction(
   opts?: { force?: boolean }
 ): Promise<AuctionDto | null> {
   {
+    let heldBelowTarget = false;
     const finalized = await withTransaction(async (client) => {
       const lockRes = await client.query(
-        `SELECT a.*, p.always_on, p.stock, p.name AS product_name
+        `SELECT a.*, p.always_on, p.stock, p.name AS product_name, p.retail_price_cents
          FROM auctions a
          JOIN products p ON p.id = a.product_id
          WHERE a.id = $1
@@ -583,6 +570,7 @@ async function finalizeAuction(
 
       const winnerId = a.last_bidder_id ? String(a.last_bidder_id) : null;
       let isInternalWinner = false;
+      let isInfluencerWinner = false;
       let isSimulatedInfluencerWin = false;
       if (winnerId) {
         const wRes = await client.query(
@@ -590,7 +578,8 @@ async function finalizeAuction(
           [winnerId]
         );
         isInternalWinner = String(wRes.rows[0]?.email || "").endsWith("@sys.internal");
-        if (!isInternalWinner && Boolean(wRes.rows[0]?.is_influencer)) {
+        isInfluencerWinner = !isInternalWinner && Boolean(wRes.rows[0]?.is_influencer);
+        if (isInfluencerWinner) {
           // Qualquer vitória de conta influenciador gera apenas registro manual (sem consumo de estoque
           // nem envio físico real), a menos que `allow_real_prize = TRUE` esteja liberado no banco.
           isSimulatedInfluencerWin = !Boolean(wRes.rows[0]?.allow_real_prize);
@@ -598,6 +587,35 @@ async function finalizeAuction(
       }
       const hasRealWinner = Boolean(winnerId) && !isInternalWinner;
       const shouldConsumeStock = hasRealWinner && !isSimulatedInfluencerWin;
+
+      // REGRA ABSOLUTA: cliente real NUNCA arremata abaixo da meta — nem com atraso do servidor,
+      // reinício da API, trava desligada pelo admin ou encerramento forçado. Influenciador segue a
+      // regra própria (vitória de gravação, registro manual).
+      if (hasRealWinner && !isInfluencerWinner) {
+        const meta = await isAuctionTargetReached(client, a);
+        if (!meta.reached) {
+          if (opts?.force) {
+            throw new AuctionError(
+              409,
+              "A meta desta disputa ainda não foi batida, então ela não pode terminar com vencedor. Para tirar do ar, use Cancelar.",
+              "TARGET_NOT_REACHED"
+            );
+          }
+          // Religa a trava e devolve alguns segundos ao relógio: a trava cobre o lance em seguida.
+          await client.query(
+            `UPDATE auctions
+             SET auto_extend_enabled = TRUE,
+                 ends_at = NOW() + INTERVAL '2 seconds'
+             WHERE id = $1`,
+            [auctionId]
+          );
+          console.warn(
+            `[engine] disputa ${auctionId} chegou ao fim abaixo da meta (R$ ${(meta.revenueCents / 100).toFixed(2)} de R$ ${(meta.targetCents / 100).toFixed(2)}): encerramento bloqueado, trava religada.`
+          );
+          heldBelowTarget = true;
+          return getAuctionDtoById(auctionId, client);
+        }
+      }
 
       await client.query(
         `UPDATE auctions
@@ -668,7 +686,9 @@ async function finalizeAuction(
       //  - "voltar para a fila" marcado e sem vencedor real.
       const requeue = Boolean(a.auto_requeue);
       const shouldReturnToQueue = requeue || Boolean(a.always_on);
-      if ((a.always_on && stockLeft > 0) || (requeue && !hasRealWinner && stockLeft > 0)) {
+      // Sem vencedor real não sai produto nenhum: volta para a fila mesmo sem estoque
+      // (o produto pode ser comprado depois de arrecadar).
+      if ((a.always_on && stockLeft > 0) || (requeue && !hasRealWinner)) {
         await client.query(
           `INSERT INTO auctions (
              product_id, status, timer_seconds, bid_increment_cents, bid_cost_tokens, time_tbd,
@@ -682,7 +702,8 @@ async function finalizeAuction(
             a.bid_increment_cents,
             a.bid_cost_tokens,
             a.opening_seconds ?? null,
-            a.auto_extend_enabled,
+            // Rodada nova SEMPRE nasce com a trava ligada (a anterior pode ter desligado ao bater a meta).
+            true,
             a.revenue_multiplier,
             a.target_revenue_cents,
             a.max_duration_seconds ?? null,
@@ -702,6 +723,10 @@ async function finalizeAuction(
       return getAuctionDtoById(auctionId, client);
     });
 
+    if (finalized && heldBelowTarget) {
+      wsHub.broadcastAuctionUpdate(finalized);
+      return null;
+    }
     if (finalized) {
       wsHub.clearActiveAccounts(auctionId);
       wsHub.broadcastAuctionUpdate(finalized);

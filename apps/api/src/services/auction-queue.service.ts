@@ -54,7 +54,6 @@ export async function fillLiveSlotsFromQueue(): Promise<string[]> {
            AND a.queue_position IS NOT NULL
            AND p.active = TRUE
            AND p.archived_at IS NULL
-           AND p.stock > 0
            AND NOT EXISTS (
              SELECT 1 FROM auctions l WHERE l.product_id = a.product_id AND l.status = 'live'
            )
@@ -99,7 +98,8 @@ export async function listQueue() {
      LIMIT 200`
   );
   return r.rows.map((row) => {
-    const blocked = !row.active || row.archived_at ? "Produto fora da loja" : Number(row.stock) <= 0 ? "Sem estoque" : null;
+    // Sem estoque não bloqueia: a disputa arrecada e o produto é comprado depois.
+    const blocked = !row.active || row.archived_at ? "Produto fora da loja" : null;
     return {
       auctionId: String(row.id),
       position: Number(row.queue_position),

@@ -5,6 +5,7 @@ import type pg from "pg";
 import { pool, withTransaction } from "../db/pool.js";
 import { wsHub } from "../realtime/ws-hub.js";
 import { getAuctionDtoById } from "./auction-engine.service.js";
+import { getAuctionRealRevenueCents, getEffectiveTargetRevenueCents } from "./auction-meta.js";
 import { mapBidRow } from "./mappers.js";
 import { notifyRoundReset } from "./telegram.service.js";
 
@@ -150,38 +151,7 @@ function pickNaturalBrazilianState(excludeStates?: Set<string>): string {
  * Lances de bônus, cortesia (ex.: influenciadores) e perfis automáticos (`@sys.internal`)
  * nunca entram nesta conta.
  */
-async function getAuctionRealRevenueCents(
-  client: pg.PoolClient,
-  auctionId: string,
-  bidCostTokens: number
-): Promise<number> {
-  const res = await client.query(
-    `SELECT COALESCE(SUM(
-       CASE
-         WHEN b.paid_spent > 0 OR b.bonus_spent > 0 OR b.courtesy_spent > 0 THEN b.paid_spent
-         WHEN b.token_bucket = 'paid' THEN $2::int
-         ELSE 0
-       END
-     ), 0)::int AS paid_tokens_spent
-     FROM bids b
-     JOIN users u ON u.id = b.user_id
-     WHERE b.auction_id = $1
-       AND u.email NOT LIKE '%@sys.internal'
-       AND u.is_influencer = FALSE`,
-    [auctionId, bidCostTokens]
-  );
-  const paidTokensSpent = Number(res.rows[0]?.paid_tokens_spent || 0);
-  const tokenUnitCents = 100; // R$ 1,00 por lance pago
-  return paidTokensSpent * tokenUnitCents;
-}
-
-function getEffectiveTargetRevenueCents(auction: Record<string, unknown>): number {
-  const manualTarget = Number(auction.target_revenue_cents || 0);
-  const multiplier = Number(auction.revenue_multiplier || 5);
-  return manualTarget > 0
-    ? manualTarget
-    : Math.round(Number(auction.retail_price_cents) * multiplier);
-}
+// Meta e arrecadação real: regras únicas em ./auction-meta.ts (mesmas do lance e do encerramento).
 
 /**
  * Alterna ondas naturais de clima (`calm`, `mixed`, `heated`) ao longo de disputas longas:
@@ -929,7 +899,9 @@ export async function tryExtendAuctionTimer(
     const dbNowMs = toEpochMs(auction.db_now);
     const currentEndsAtMs = auction.ends_at ? toEpochMs(auction.ends_at) : 0;
 
-    // Se um usuário real clicou antes do horário sorteado e renovou o timer, ignora
+    // Se um usuário real clicou antes do horário sorteado e renovou o timer, ignora.
+    // Atrasado demais: o encerramento recusa vencedor abaixo da meta e devolve segundos ao relógio,
+    // e a trava cobre no ciclo seguinte.
     if (currentEndsAtMs !== expectedEndsAtMs || dbNowMs > currentEndsAtMs + 500) {
       return null;
     }
@@ -965,8 +937,24 @@ export async function tryExtendAuctionTimer(
         : 600;
     const guardWindowMs = guardSeconds * 1000;
 
+    // Quem lidera agora? Cliente real liderando abaixo da meta é SEMPRE coberto — ele nunca
+    // pode arrematar sem a meta, mesmo depois da janela extra ou com o servidor atrasado.
+    let leaderIsRealCustomer = false;
+    if (auction.last_bidder_id) {
+      const leaderRes = await client.query(
+        `SELECT email, is_influencer FROM users WHERE id = $1`,
+        [auction.last_bidder_id]
+      );
+      const leader = leaderRes.rows[0];
+      leaderIsRealCustomer =
+        Boolean(leader) &&
+        !String(leader.email || "").endsWith("@sys.internal") &&
+        !leader.is_influencer;
+    }
+
     // Passou da janela extra configurada (ex.: 10 ou 15 min) sem nenhum cliente voltar -> para de cobrir
-    if (dbNowMs - referenceMs > guardWindowMs) {
+    // (o último lance é de perfil automático, então ninguém arremata).
+    if (dbNowMs - referenceMs > guardWindowMs && !leaderIsRealCustomer) {
       return null;
     }
 
@@ -1175,7 +1163,14 @@ export async function resetExpiredUnfundedAuctions(): Promise<void> {
         );
       }
 
-      // Remove lances da rodada reiniciada para não violar UNIQUE (auction_id, price_cents) no recomeço
+      // Arquiva (prova de uso para MED) e remove os lances da rodada reiniciada,
+      // para não violar UNIQUE (auction_id, price_cents) no recomeço.
+      await client.query(
+        `INSERT INTO bids_archive (bid_id, auction_id, user_id, data, reason)
+         SELECT b.id, b.auction_id, b.user_id, to_jsonb(b), 'round_reset'
+         FROM bids b WHERE b.auction_id = $1`,
+        [auctionId]
+      );
       await client.query(`DELETE FROM bids WHERE auction_id = $1`, [auctionId]);
       await client.query(
         `UPDATE autobids

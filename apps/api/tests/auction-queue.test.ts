@@ -85,22 +85,20 @@ describe("Fila automática de disputas", () => {
     await pool.end();
   });
 
-  it("mantém o número de salas ao vivo, respeita a ordem e pula produto sem estoque ou já no ar", async () => {
+  it("mantém o número de salas ao vivo, respeita a ordem, não pula produto sem estoque e não repete produto no ar", async () => {
     // Fila desligada enquanto monta (a API local também roda a fila)
     await updatePlatformSettings({ queue_enabled: false });
-    const [p1, p2, p3, pNoStock] = [await product(), await product(), await product(), await product(0)];
-    const aNoStock = await queue(pNoStock);
+    const [p1, p2, pNoStock] = [await product(), await product(), await product(0)];
     const a1 = await queue(p1);
     const a1b = await queue(p1); // mesmo produto: só depois que o primeiro sair do ar
     const a2 = await queue(p2);
-    const a3 = await queue(p3);
-    for (const id of [aNoStock, a1, a1b, a2, a3]) expect((await status(id)).status).toBe("scheduled");
+    const aNoStock = await queue(pNoStock); // sem estoque NÃO bloqueia: arrecada e compra depois
+    for (const id of [a1, a1b, a2, aNoStock]) expect((await status(id)).status).toBe("scheduled");
 
     // Vagas = ao vivo atuais + 2
     await updatePlatformSettings({ queue_enabled: true, max_live_auctions: (await liveNow()) + 2 });
     await fillLiveSlotsFromQueue();
 
-    expect((await status(aNoStock)).status).toBe("scheduled"); // sem estoque: pulado
     expect((await status(a1)).status).toBe("live");
     expect((await status(a1b)).status).toBe("scheduled"); // mesmo produto já no ar
     expect((await status(a2)).status).toBe("live");
@@ -111,8 +109,8 @@ describe("Fila automática de disputas", () => {
     // Uma termina -> a próxima válida entra
     await pool.query(`UPDATE auctions SET status = 'finished', finished_at = NOW() WHERE id = $1`, [a2]);
     await fillLiveSlotsFromQueue();
-    expect((await status(a1b)).status).toBe("scheduled");
-    expect((await status(a3)).status).toBe("live");
+    expect((await status(a1b)).status).toBe("scheduled"); // mesmo produto ainda no ar
+    expect((await status(aNoStock)).status).toBe("live"); // sem estoque entra normalmente
     await updatePlatformSettings({ queue_enabled: false });
   });
 

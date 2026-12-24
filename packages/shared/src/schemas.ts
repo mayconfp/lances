@@ -125,7 +125,8 @@ export const createAuctionSchema = z
     scheduledFor: z.string().datetime().nullable().optional(),
     startImmediately: z.boolean().default(false),
     autoExtendEnabled: z.boolean().default(true),
-    revenueMultiplier: z.number().min(0).max(100).default(5),
+    // Mínimo 1x: meta zero desligaria a trava no primeiro lance pago.
+    revenueMultiplier: z.number().min(1, "O multiplicador mínimo é 1x").max(100).default(5),
     targetRevenueCents: z.number().int().min(0).max(100_000_000).default(0),
     maxDurationSeconds: z.number().int().min(60).max(604_800).nullable().optional(),
     openingSeconds: z.number().int().min(60).max(604_800).nullable().optional(),

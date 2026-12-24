@@ -65,7 +65,8 @@ export function AdminAuctionsTab({
   const [openingUnit, setOpeningUnit] = useState<"min" | "h" | "d">("h");
   const [guardExtensionMinutes, setGuardExtensionMinutes] = useState("10");
   const [guardExtensionUnit, setGuardExtensionUnit] = useState<"min" | "h" | "d">("min");
-  const [autoExtendEnabled, setAutoExtendEnabled] = useState(true);
+  // A trava é sempre ligada na criação (o servidor também força): ninguém arremata abaixo da meta.
+  const autoExtendEnabled = true;
   const [startImmediately, setStartImmediately] = useState(false);
   const [addToQueue, setAddToQueue] = useState(false);
   const [autoRequeue, setAutoRequeue] = useState(false);
@@ -558,11 +559,11 @@ export function AdminAuctionsTab({
           </label>
           <input
             type="number"
-            min={0}
+            min={1}
             max={100}
             step="0.5"
             value={revenueMultiplier}
-            onChange={(e) => setRevenueMultiplier(Number(e.target.value) || 0)}
+            onChange={(e) => setRevenueMultiplier(Math.max(1, Number(e.target.value) || 1))}
             disabled={parseBrlToCents(targetReais) > 0}
             className="input-field disabled:opacity-40"
           />
@@ -857,12 +858,6 @@ export function AdminAuctionsTab({
                   {sim.worstScenario === "cash" ? "Dinheiro via PIX" : "Produto físico"}, com teto de {sim.effectiveCommPctLabel}% de comissão).
                 </div>
               )}
-              {!autoExtendEnabled && (
-                <p className="text-[11px] font-bold text-amber-700">
-                  Trava desligada: a meta não vale. Quem der o último lance quando o tempo zerar leva, mesmo que
-                  tenham entrado poucos lances (pode dar prejuízo).
-                </p>
-              )}
               <p className="text-[10px] text-muted">
                 Empate estimado no pior cenário: ~<strong>{sim.breakEvenBids.toLocaleString("pt-BR")}</strong> lances pagos.
                 Apenas lances <strong>pagos (PIX)</strong> de clientes reais entram na meta (bônus, cortesia e influenciadores ficam fora).
@@ -951,15 +946,9 @@ export function AdminAuctionsTab({
           </div>
         )}
 
-        <label className="md:col-span-5 flex items-center gap-2 text-xs font-bold text-ink py-1 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={autoExtendEnabled}
-            onChange={(e) => setAutoExtendEnabled(e.target.checked)}
-            className="accent-royal"
-          />
-          Trava de meta ativa (renova timer até bater a meta real)
-        </label>
+        <p className="md:col-span-5 text-xs font-bold text-ink py-1">
+          🔒 Trava de meta sempre ativa: ninguém arremata antes de a meta ser batida.
+        </p>
         <label className="md:col-span-5 flex items-center gap-2 text-xs font-bold text-ink py-1 cursor-pointer">
           <input
             type="checkbox"
