@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { type PaymentDto, classifyCashoutPixKey } from "@lances/shared";
 import type pg from "pg";
 import { config } from "../config.js";
+import { cpfFingerprint } from "../core/public-id.js";
 import { writeAuditLog } from "../core/audit.js";
 import { isPgUniqueViolation } from "../core/errors.js";
 import { pool, withTransaction } from "../db/pool.js";
@@ -390,11 +391,27 @@ export interface ChargeStatusOptions {
 async function creditPurchaseCommissionInTx(client: pg.PoolClient, pay: Record<string, any>) {
   const paymentId = String(pay.id);
   const buyerRes = await client.query(
-    `SELECT referred_by_user_id, referred_at FROM users WHERE id = $1`,
+    `SELECT referred_by_user_id, referred_at, cpf FROM users WHERE id = $1`,
     [pay.user_id]
   );
   const buyer = buyerRes.rows[0];
   if (!buyer?.referred_by_user_id) return;
+
+  // Quem apagou a conta e voltou com o mesmo CPF nunca conta como 1ª compra de novo.
+  const fp = cpfFingerprint(buyer.cpf);
+  const returningCpf = fp
+    ? Boolean((await client.query(`SELECT 1 FROM former_account_cpfs WHERE cpf_hash = $1`, [fp])).rowCount)
+    : false;
+  // Compra anterior = qualquer recarga que chegou a ser paga, inclusive se depois foi contestada/estornada.
+  const countPriorPurchases = async () => {
+    const r = await client.query(
+      `SELECT COUNT(*)::int AS cnt FROM payments
+       WHERE user_id = $1 AND kind = 'token_package'
+         AND status IN ('paid', 'contested', 'chargedback', 'refunded') AND id <> $2`,
+      [pay.user_id, paymentId]
+    );
+    return Number(r.rows[0]?.cnt || 0) + (returningCpf ? 1 : 0);
+  };
   const benId = String(buyer.referred_by_user_id);
   if (benId === String(pay.user_id)) return;
 
@@ -424,12 +441,7 @@ async function creditPurchaseCommissionInTx(client: pg.PoolClient, pay: Record<s
   if (aff) {
     kind = "affiliate";
     mode = String(aff.purchase_mode || "percent") as "percent" | "cpa" | "none";
-    const priorPurchases = await client.query(
-      `SELECT COUNT(*)::int AS cnt FROM payments
-       WHERE user_id = $1 AND kind = 'token_package' AND status = 'paid' AND id <> $2`,
-      [pay.user_id, paymentId]
-    );
-    isFirstPurchase = Number(priorPurchases.rows[0]?.cnt || 0) === 0;
+    isFirstPurchase = (await countPriorPurchases()) === 0;
 
     if (mode === "percent") {
       rateBps = isFirstPurchase ? Number(aff.first_purchase_bps) : Number(aff.commission_bps);
@@ -444,12 +456,7 @@ async function creditPurchaseCommissionInTx(client: pg.PoolClient, pay: Record<s
     // Programa Afiliados / "Indique e Ganhe" (usuários comuns fora de `affiliates`):
     // NÃO gera comissão em dinheiro. Na 1ª recarga paga do amigo indicado, credita
     // lances bônus + pontos de recompra conforme o plano escolhido (1x por amigo).
-    const priorPurchases = await client.query(
-      `SELECT COUNT(*)::int AS cnt FROM payments
-       WHERE user_id = $1 AND kind = 'token_package' AND status = 'paid' AND id <> $2`,
-      [pay.user_id, paymentId]
-    );
-    if (Number(priorPurchases.rows[0]?.cnt || 0) > 0) return;
+    if ((await countPriorPurchases()) > 0) return;
     if (!pay.package_id) return;
 
     const pkgRes = await client.query(
@@ -1003,15 +1010,20 @@ export async function syncChargeFromProvider(
   return applyChargeStatus(paymentId, update, options);
 }
 
+/** Janela em que um PIX ainda pode sofrer MED (regra do Banco Central: até 80 dias) + folga. */
+export const MED_WINDOW_DAYS = 85;
+
 /**
  * Varredura de segurança para webhooks perdidos (ou ambiente local sem URL
  * pública): consulta cobranças reais em aberto, espaçando as consultas.
+ * Também reconsulta, a cada 6h, cobranças já pagas/contestadas dentro da janela de MED:
+ * se o aviso de contestação/estorno da Veno se perder, a conta é bloqueada do mesmo jeito.
  */
-export async function reconcileOpenCharges(limit = 10): Promise<number> {
+export async function reconcileOpenCharges(limit = 10, settledLimit = 3): Promise<number> {
   const adapters = gatewayRegistry.listAdapters().filter((a) => a.confirmsViaStatusQuery);
   let checked = 0;
   for (const adapter of adapters) {
-    const due = await pool.query(
+    const open = await pool.query(
       `SELECT external_id FROM payments
        WHERE provider = $1
          AND status IN ('pending', 'expired')
@@ -1021,7 +1033,18 @@ export async function reconcileOpenCharges(limit = 10): Promise<number> {
        LIMIT $2`,
       [adapter.name, limit]
     );
-    for (const row of due.rows) {
+    const settled = await pool.query(
+      `SELECT external_id FROM payments
+       WHERE provider = $1
+         AND status IN ('paid', 'contested')
+         AND external_id IS NOT NULL
+         AND created_at > NOW() - make_interval(days => $3)
+         AND (last_status_check_at IS NULL OR last_status_check_at < NOW() - INTERVAL '6 hours')
+       ORDER BY last_status_check_at ASC NULLS FIRST
+       LIMIT $2`,
+      [adapter.name, settledLimit, MED_WINDOW_DAYS]
+    );
+    for (const row of [...open.rows, ...settled.rows]) {
       try {
         await syncChargeFromProvider(adapter, String(row.external_id));
         checked += 1;

@@ -21,9 +21,13 @@ import {
 } from "../services/payment.service.js";
 
 /** Processa o evento já autenticado. Nunca lança: o provedor já recebeu 200. */
+/** Novas tentativas quando o processamento falha (ex.: banco fora por instantes). Tudo é idempotente. */
+const WEBHOOK_RETRY_DELAYS_MS = [2_000, 10_000, 30_000, 120_000];
+
 async function processWebhookEvent(
   adapter: PaymentGatewayAdapter,
-  event: ParsedWebhookEvent
+  event: ParsedWebhookEvent,
+  attempt = 0
 ): Promise<void> {
   try {
     if (event.kind === "ignored") {
@@ -67,7 +71,18 @@ async function processWebhookEvent(
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    console.error(`[webhook:${adapter.name}] erro ao processar evento:`, msg);
+    const delay = WEBHOOK_RETRY_DELAYS_MS[attempt];
+    if (delay !== undefined) {
+      console.error(
+        `[webhook:${adapter.name}] erro ao processar evento (tentativa ${attempt + 1}), nova tentativa em ${delay / 1000}s:`,
+        msg
+      );
+      const t = setTimeout(() => void processWebhookEvent(adapter, event, attempt + 1), delay);
+      t.unref?.();
+      return;
+    }
+    // Sem mais tentativas: a varredura periódica (reconcileOpenCharges) consulta a Veno de novo.
+    console.error(`[webhook:${adapter.name}] erro ao processar evento (desistindo):`, msg);
   }
 }
 

@@ -16,3 +16,14 @@ export function publicUserKey(userId: string | null | undefined): string | null 
   if (!userId) return null;
   return crypto.createHmac("sha256", SECRET).update(`bidder:${userId}`).digest("base64url").slice(0, 16);
 }
+
+/**
+ * Impressão digital do CPF (não reversível) para lembrar de contas excluídas sem guardar o CPF.
+ * Serve para que quem apaga a conta e volta com o mesmo CPF não conte como "1ª compra" de novo
+ * (CPA de afiliado e prêmio do Indique e Ganhe).
+ */
+export function cpfFingerprint(cpf: string | null | undefined): string | null {
+  const digits = String(cpf || "").replace(/\D/g, "");
+  if (digits.length !== 11) return null;
+  return crypto.createHmac("sha256", SECRET).update(`cpf:${digits}`).digest("hex");
+}

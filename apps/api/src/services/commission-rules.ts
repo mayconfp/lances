@@ -8,8 +8,8 @@ export const AFFILIATE_FIRST_PURCHASE_CPA_CENTS = 1000;
  *
  * Regras:
  *  - Modo `cpa`: paga exatamente R$ 10,00 (`AFFILIATE_FIRST_PURCHASE_CPA_CENTS`) APENAS na
- *    1ª recarga paga do indicado, independentemente do valor do pacote (sem redução por
- *    `maxPctOfPurchase` ou `minPurchaseCents`). Da 2ª recarga em diante retorna R$ 0,00
+ *    1ª recarga paga do indicado, desde que a compra alcance o valor mínimo do painel
+ *    (`minPurchaseCents`); não sofre o teto `maxPctOfPurchase`. Da 2ª recarga em diante retorna R$ 0,00
  *    (`limitedBy: "cpa_repeat"`), passando o afiliado a ganhar somente via Revshare.
  *  - Modo `percent` (afiliado % ou "indique e ganhe"): respeita as travas globais definidas
  *    pelo admin em Configurações (`minPurchaseCents` e teto `maxPctOfPurchase`% do valor pago).
@@ -54,6 +54,11 @@ export function computePurchaseCommission(i: PurchaseCommissionInput): PurchaseC
   if (i.mode === "cpa") {
     const isFirst = i.isFirstPurchase ?? true;
     if (isFirst) {
+      // O CPA fixo só vale a partir do valor mínimo de compra do painel: sem isso, uma conta
+      // falsa pagando o pacote mínimo (R$ 3) renderia R$ 10 ao afiliado.
+      if (amount < Math.max(0, Math.floor(i.minPurchaseCents ?? 0))) {
+        return { amountCents: 0, rateBps: 0, uncappedCents: 0, limitedBy: "min_purchase" };
+      }
       const fixedCpa =
         i.cpaCents !== undefined && i.cpaCents > 0
           ? Math.floor(i.cpaCents)

@@ -236,11 +236,17 @@ function generateTestCpf(): string {
           )
         ).toBeLessThan(100);
 
-        // Real user count query (used in /api/admin/overview) only increased by the 1 realCustomer we created, excluding @sys.internal profiles
-        const realCountAfterRes = await pool.query(
-          `SELECT COUNT(*)::int AS cnt FROM users WHERE email NOT LIKE '%@sys.internal'`
+        // Os perfis automáticos criados pela trava são todos @sys.internal (não entram na contagem
+        // de clientes reais do painel). Confere só os lances desta disputa: outros arquivos de teste
+        // criam usuários em paralelo no mesmo banco.
+        const botBidders = await pool.query(
+          `SELECT DISTINCT u.email FROM bids b JOIN users u ON u.id = b.user_id
+           WHERE b.auction_id = $1 AND b.user_id <> $2`,
+          [auctionId, realCustomer]
         );
-        expect(Number(realCountAfterRes.rows[0].cnt)).toBe(realCountBefore + 1);
+        expect(botBidders.rowCount).toBeGreaterThan(0);
+        expect(botBidders.rows.every((r) => String(r.email).endsWith("@sys.internal"))).toBe(true);
+        void realCountBefore;
       });
 
         it("2) disables auto_extend_enabled and does not extend when manual reserve target is reached", async () => {

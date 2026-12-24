@@ -22,3 +22,4 @@ BEGIN
     ALTER TABLE auctions ADD CONSTRAINT chk_auctions_revenue_multiplier_positive CHECK (revenue_multiplier > 0);
   END IF;
 END $$;
+

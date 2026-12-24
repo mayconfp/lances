@@ -95,22 +95,27 @@ describe("Fila automática de disputas", () => {
     const aNoStock = await queue(pNoStock); // sem estoque NÃO bloqueia: arrecada e compra depois
     for (const id of [a1, a1b, a2, aNoStock]) expect((await status(id)).status).toBe("scheduled");
 
-    // Vagas = ao vivo atuais + 2
-    await updatePlatformSettings({ queue_enabled: true, max_live_auctions: (await liveNow()) + 2 });
+    // Sem vaga nenhuma: nada entra (limite de salas respeitado)
+    await updatePlatformSettings({ queue_enabled: true, max_live_auctions: 0 });
+    await fillLiveSlotsFromQueue();
+    for (const id of [a1, a1b, a2, aNoStock]) expect((await status(id)).status).toBe("scheduled");
+
+    // Vagas de sobra (o banco é compartilhado com outros testes que abrem salas ao mesmo tempo)
+    await updatePlatformSettings({ queue_enabled: true, max_live_auctions: (await liveNow()) + 50 });
     await fillLiveSlotsFromQueue();
 
     expect((await status(a1)).status).toBe("live");
     expect((await status(a1b)).status).toBe("scheduled"); // mesmo produto já no ar
     expect((await status(a2)).status).toBe("live");
+    expect((await status(aNoStock)).status).toBe("live"); // sem estoque entra normalmente
     // a3 depende das vagas livres no banco compartilhado (outros testes abrem/fecham disputas ao mesmo tempo)
     const lv = await pool.query(`SELECT EXTRACT(EPOCH FROM ends_at - starts_at)::int AS d FROM auctions WHERE id = $1`, [a1]);
     expect(Number(lv.rows[0].d)).toBe(3600); // tempo na loja de 1h
 
-    // Uma termina -> a próxima válida entra
-    await pool.query(`UPDATE auctions SET status = 'finished', finished_at = NOW() WHERE id = $1`, [a2]);
+    // O mesmo produto só volta quando a sala dele termina
+    await pool.query(`UPDATE auctions SET status = 'finished', finished_at = NOW() WHERE id = $1`, [a1]);
     await fillLiveSlotsFromQueue();
-    expect((await status(a1b)).status).toBe("scheduled"); // mesmo produto ainda no ar
-    expect((await status(aNoStock)).status).toBe("live"); // sem estoque entra normalmente
+    expect((await status(a1b)).status).toBe("live");
     await updatePlatformSettings({ queue_enabled: false });
   });
 

@@ -41,6 +41,8 @@ import { gatewayRegistry } from "../gateways/gateway.registry.js";
 import { requireAdmin } from "../middleware/auth.js";
 import { wsHub } from "../realtime/ws-hub.js";
 import { AuctionError, finishAuctionNow, getAuctionDtoById } from "../services/auction-engine.service.js";
+import { getPayoutBlockReason } from "../services/commission.service.js";
+import { cpfFingerprint } from "../core/public-id.js";
 import { fillLiveSlotsFromQueue, listQueue, nextQueuePosition, repeatAuction } from "../services/auction-queue.service.js";
 import { createTelegramLinkCode, getTelegramStatus, unlinkTelegram } from "../services/telegram.service.js";
 import {
@@ -1613,6 +1615,15 @@ adminRouter.delete("/users/:id", async (req, res) => {
         return { mode: "deleted" as const, name: String(u.rows[0].name), email: String(u.rows[0].email) };
       }
       const tag = `excluido-${userId}`;
+      const oldCpf = await client.query(`SELECT cpf FROM users WHERE id = $1`, [userId]);
+      const fp = cpfFingerprint(oldCpf.rows[0]?.cpf);
+      if (fp) {
+        await client.query(
+          `INSERT INTO former_account_cpfs (cpf_hash, user_id) VALUES ($1, $2)
+           ON CONFLICT (cpf_hash) DO NOTHING`,
+          [fp, userId]
+        );
+      }
       await client.query(
         `UPDATE users SET
            name = 'Conta excluída', username = $2, email = $3, phone = '', cpf = $2,
@@ -2555,14 +2566,57 @@ adminRouter.patch("/shipments/:id", async (req, res) => {
   }
 
   const d = parsed.data;
-  const cur = await pool.query(`SELECT delivery_choice, status FROM shipments WHERE id = $1`, [
-    String(req.params.id),
-  ]);
-  if (cur.rows[0]?.delivery_choice === "cash" && cur.rows[0]?.status !== "awaiting_payment") {
+  const cur = await pool.query(
+    `SELECT s.delivery_choice, s.status, s.source, s.is_manual, s.auction_id, s.user_id,
+            u.is_blocked,
+            EXISTS (SELECT 1 FROM payments p WHERE p.user_id = s.user_id
+                      AND p.status IN ('contested', 'chargedback', 'refunded')) AS has_med,
+            EXISTS (SELECT 1 FROM payments p WHERE p.auction_id = s.auction_id
+                      AND p.kind = 'auction_win' AND p.status = 'paid') AS win_paid
+     FROM shipments s JOIN users u ON u.id = s.user_id
+     WHERE s.id = $1`,
+    [String(req.params.id)]
+  );
+  if (cur.rowCount === 0) {
+    res.status(404).json({ error: "Entrega não encontrada" });
+    return;
+  }
+  const ship = cur.rows[0];
+  if (ship.delivery_choice === "cash" && ship.status !== "awaiting_payment") {
     res.status(409).json({
       error: "Este ganhador escolheu receber em dinheiro: o pagamento é feito em Afiliados & Saques.",
     });
     return;
+  }
+  // Mudanças de etapa permitidas (o produto só anda para frente; enviado/entregue não volta).
+  const from = String(ship.status);
+  const allowedFrom: Record<string, string[]> = {
+    awaiting_payment: ["awaiting_payment", "awaiting_address", "preparing"],
+    awaiting_address: ["awaiting_payment", "awaiting_address", "preparing"],
+    preparing: ["awaiting_payment", "awaiting_address", "preparing"],
+    shipped: ["preparing", "shipped"],
+    delivered: ["shipped", "delivered"],
+    canceled: ["awaiting_payment", "awaiting_address", "preparing", "canceled"],
+  };
+  if (!allowedFrom[d.status]?.includes(from)) {
+    res.status(409).json({
+      error: `Não dá para mudar de "${from}" para "${d.status}". O envio segue a ordem: preparando → enviado → entregue.`,
+    });
+    return;
+  }
+  // Produto só é preparado/enviado com o arremate pago e sem MED aberto do cliente.
+  if (["preparing", "shipped", "delivered"].includes(d.status) && d.status !== from) {
+    if (ship.source === "auction_win" && !ship.is_manual && !ship.win_paid) {
+      res.status(409).json({ error: "O ganhador ainda não pagou o arremate (PIX). Não envie o produto." });
+      return;
+    }
+    if (ship.is_blocked || ship.has_med) {
+      res.status(409).json({
+        error:
+          "Este cliente tem um pagamento contestado/estornado (MED) ou a conta está bloqueada. Não envie o produto até resolver.",
+      });
+      return;
+    }
   }
   const upd = await pool.query(
     `UPDATE shipments
@@ -3076,7 +3130,7 @@ adminRouter.get("/payouts/:id/verify", async (req, res) => {
     );
     const winPaid = Boolean(prizeCheck.rows[0]?.win_paid);
     const refundedCount = Number(prizeCheck.rows[0]?.refunded_count || 0);
-    const clean = winPaid && refundedCount === 0;
+    const clean = winPaid && refundedCount === 0 && !(await getPayoutBlockReason(pool, p));
     if (clean) {
       await pool.query(`UPDATE referral_redemptions SET med_verified = TRUE WHERE id = $1`, [p.id]);
     }
@@ -3097,7 +3151,8 @@ adminRouter.get("/payouts/:id/verify", async (req, res) => {
     [p.user_id]
   );
   const refundedCount = Number(checkRes.rows[0]?.refunded_count || 0);
-  const clean = refundedCount === 0;
+  const blockReason = await getPayoutBlockReason(pool, p);
+  const clean = refundedCount === 0 && !blockReason;
   if (clean) {
     await pool.query(
       `UPDATE referral_redemptions SET med_verified = TRUE WHERE id = $1`,
@@ -3108,6 +3163,7 @@ adminRouter.get("/payouts/:id/verify", async (req, res) => {
     clean,
     totalCommissions: Number(checkRes.rows[0]?.total_commissions || 0),
     refundedCount,
+    blockReason,
   });
 });
 
@@ -3141,7 +3197,8 @@ adminRouter.post("/payouts/:id", async (req, res) => {
     }
     const out = await withTransaction(async (client) => {
       const cur = await client.query(
-        `SELECT status, med_verified, mode FROM referral_redemptions WHERE id = $1 FOR UPDATE`,
+        `SELECT id, user_id, kind, shipment_id, status, med_verified, mode
+         FROM referral_redemptions WHERE id = $1 FOR UPDATE`,
         [redemptionId]
       );
       if (cur.rowCount === 0) return { error: 404, message: "Saque não encontrado" };
@@ -3155,6 +3212,12 @@ adminRouter.post("/payouts/:id", async (req, res) => {
         }
         if (!r.med_verified) {
           return { error: 409, message: "Rode a verificação de MED/estornos antes de pagar este saque." };
+        }
+        // Reconfere AGORA: um MED pode ter chegado depois da verificação.
+        const blockReason = await getPayoutBlockReason(client, r);
+        if (blockReason) {
+          await client.query(`UPDATE referral_redemptions SET med_verified = FALSE WHERE id = $1`, [redemptionId]);
+          return { error: 409, message: `Pagamento bloqueado: ${blockReason}` };
         }
         await client.query(
           `UPDATE referral_redemptions
@@ -3227,12 +3290,28 @@ adminRouter.post("/payouts/:id", async (req, res) => {
 
   const claim = await withTransaction(async (client) => {
     const cur = await client.query(
-      `SELECT status, med_verified, mode, external_id FROM referral_redemptions WHERE id = $1 FOR UPDATE`,
+      `SELECT id, user_id, kind, shipment_id, status, med_verified, mode, external_id
+       FROM referral_redemptions WHERE id = $1 FOR UPDATE`,
       [redemptionId]
     );
     if (cur.rowCount === 0) return { error: 404, message: "Saque não encontrado" };
     const r = cur.rows[0];
     if (r.mode !== "pix") return { error: 409, message: "Este resgate não é um saque PIX." };
+
+    // Reconfere AGORA (inclusive em nova tentativa): um MED pode ter chegado depois da verificação.
+    if (r.status === "pending" || (r.status === "processing" && !r.external_id)) {
+      const blockReason = await getPayoutBlockReason(client, r);
+      if (blockReason) {
+        await client.query(
+          `UPDATE referral_redemptions
+           SET med_verified = FALSE,
+               status = CASE WHEN status = 'processing' THEN 'pending' ELSE status END
+           WHERE id = $1`,
+          [redemptionId]
+        );
+        return { error: 409, message: `Pagamento bloqueado: ${blockReason}` };
+      }
+    }
 
     // Nova tentativa de um envio que não chegou a ser registrado no provedor (timeout/5xx).
     if (r.status === "processing" && !r.external_id) return { ok: true as const };

@@ -9,7 +9,8 @@ const DEFAULT_SETTINGS: PlatformSettingsDto = {
   bid_consumption_order: "paid_first",
   brl_reserve_pct: 30,
   payout_min_cents: 2000,
-  commission_hold_days: 7,
+  // MED pode ser aberto até 80 dias depois do PIX: a comissão só libera depois disso.
+  commission_hold_days: 80,
   commission_min_purchase_cents: 2000,
   commission_max_pct_of_purchase: 30,
   site_theme: "emerald-stone",
