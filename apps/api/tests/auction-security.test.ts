@@ -77,7 +77,7 @@ describe("Lance Pro — Concurrency, Idempotency & Security Hardening", () => {
     const slug = `sec-test-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
     const prod = await pool.query(
       `INSERT INTO products (name, slug, description, images, retail_price_cents, cost_cents, stock, active)
-       VALUES ($1, $1, 'produto de teste', '[]', 100000, 50000, 5, FALSE) RETURNING id`,
+       VALUES ($1, $1, 'produto de teste', '[]', 100, 50, 5, FALSE) RETURNING id`,
       [slug]
     );
     testProductId = String(prod.rows[0].id);

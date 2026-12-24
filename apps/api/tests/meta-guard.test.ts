@@ -156,7 +156,7 @@ describe("Meta da disputa: cliente nunca arremata abaixo da meta", () => {
   });
 
   it("com a meta batida o cliente arremata normalmente", async () => {
-    const a = await liveAuction(await product({ retail: 1000 }), { target: 200 }); // meta R$ 2
+    const a = await liveAuction(await product({ retail: 200 }), { target: 200 }); // meta R$ 2
     const u1 = await user();
     const u2 = await user();
     await bid(a, u1);
@@ -193,7 +193,10 @@ describe("Meta da disputa: cliente nunca arremata abaixo da meta", () => {
     expect(getEffectiveTargetRevenueCents({ revenue_multiplier: "0.00", retail_price_cents: 10000 })).toBe(50000);
     expect(getEffectiveTargetRevenueCents({ revenue_multiplier: null, retail_price_cents: 10000 })).toBe(50000);
     expect(getEffectiveTargetRevenueCents({ revenue_multiplier: 2, retail_price_cents: 10000 })).toBe(20000);
-    expect(getEffectiveTargetRevenueCents({ target_revenue_cents: 777, revenue_multiplier: 0, retail_price_cents: 10000 })).toBe(777);
+    expect(getEffectiveTargetRevenueCents({ target_revenue_cents: 777, revenue_multiplier: 0, retail_price_cents: 500 })).toBe(777);
+    // Piso: meta nunca abaixo do preço de loja (meta manual menor ou multiplicador < 1x)
+    expect(getEffectiveTargetRevenueCents({ target_revenue_cents: 777, revenue_multiplier: 0, retail_price_cents: 10000 })).toBe(10000);
+    expect(getEffectiveTargetRevenueCents({ revenue_multiplier: 0.5, retail_price_cents: 10000 })).toBe(10000);
 
     const p = await product();
     await expect(
@@ -205,7 +208,7 @@ describe("Meta da disputa: cliente nunca arremata abaixo da meta", () => {
   });
 
   it("lances de conta bloqueada (MED) não contam para a meta", async () => {
-    const a = await liveAuction(await product({ retail: 1000 }), { target: 100 });
+    const a = await liveAuction(await product({ retail: 100 }), { target: 100 });
     const u = await user();
     await bid(a, u);
     const client = await pool.connect();
@@ -241,8 +244,25 @@ describe("Meta da disputa: cliente nunca arremata abaixo da meta", () => {
     expect(arch.rows.every((r) => r.reason === "round_reset")).toBe(true);
   });
 
+  it("influenciador com prêmio real liberado também não arremata abaixo da meta", async () => {
+    const a = await liveAuction(await product({ retail: 100000 })); // meta R$ 1.000 x 5
+    const inf = await user();
+    await pool.query(`UPDATE users SET is_influencer = TRUE, allow_real_prize = TRUE WHERE id = $1`, [inf]);
+    await bid(a, inf);
+    await expire(a);
+
+    await finalizeExpiredAuctions(a);
+
+    const st = await auction(a);
+    expect(st.status).toBe("live");
+    expect(st.winner_id).toBeNull();
+    expect(st.ends_in_future).toBe(true);
+    const ship = await pool.query(`SELECT 1 FROM shipments WHERE auction_id = $1`, [a]);
+    expect(ship.rowCount).toBe(0);
+  });
+
   it("rodada nova de produto 'sempre no ar' nasce com a trava ligada", async () => {
-    const p = await product({ retail: 1000, stock: 3, alwaysOn: true });
+    const p = await product({ retail: 100, stock: 3, alwaysOn: true });
     const a = await liveAuction(p, { target: 100 });
     await bid(a, await user()); // meta batida: a trava desliga nesta rodada
     expect((await auction(a)).auto_extend_enabled).toBe(false);

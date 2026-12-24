@@ -588,10 +588,11 @@ async function finalizeAuction(
       const hasRealWinner = Boolean(winnerId) && !isInternalWinner;
       const shouldConsumeStock = hasRealWinner && !isSimulatedInfluencerWin;
 
-      // REGRA ABSOLUTA: cliente real NUNCA arremata abaixo da meta — nem com atraso do servidor,
-      // reinício da API, trava desligada pelo admin ou encerramento forçado. Influenciador segue a
-      // regra própria (vitória de gravação, registro manual).
-      if (hasRealWinner && !isInfluencerWinner) {
+      // REGRA ABSOLUTA: ninguém leva produto de verdade abaixo da meta — nem com atraso do servidor,
+      // reinício da API, trava desligada pelo admin ou encerramento forçado. Vale para cliente e para
+      // influenciador com prêmio real liberado. Só a vitória de gravação do influenciador (registro
+      // manual, sem estoque nem envio) fica fora.
+      if (hasRealWinner && !isSimulatedInfluencerWin) {
         const meta = await isAuctionTargetReached(client, a);
         if (!meta.reached) {
           if (opts?.force) {

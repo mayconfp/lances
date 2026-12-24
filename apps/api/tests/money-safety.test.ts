@@ -4,6 +4,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
 import { config } from "../src/config.js";
 import { createDefaultContainer } from "../src/core/container.js";
+import { resetStuckGatewayPayouts } from "../src/core/cleanup.js";
 import { cpfFingerprint } from "../src/core/public-id.js";
 import { pool } from "../src/db/pool.js";
 import { createSession, hashPassword } from "../src/services/auth.service.js";
@@ -236,6 +237,39 @@ describe("Proteções de dinheiro: MED, saques, entregas, arremate e influenciad
     expect(res.status).toBe(403);
     const stock = await pool.query(`SELECT stock FROM products WHERE id = $1`, [p]);
     expect(Number(stock.rows[0].stock)).toBe(5);
+  });
+
+  it("saque manual: pedido preso em 'enviando' sem resposta do gateway volta para pendente com aviso", async () => {
+    const u = await user();
+    const r = await pool.query(
+      `INSERT INTO referral_redemptions (user_id, kind, mode, amount_cents, pix_key, status, med_verified, provider)
+       VALUES ($1, 'affiliate', 'pix', 5000, 'x@test.local', 'processing', TRUE, 'veno') RETURNING id`,
+      [u.id]
+    );
+    const sent = await pool.query(
+      `INSERT INTO referral_redemptions (user_id, kind, mode, amount_cents, pix_key, status, med_verified, provider, external_id)
+       VALUES ($1, 'affiliate', 'pix', 3000, 'x@test.local', 'processing', TRUE, 'veno', $2) RETURNING id`,
+      [u.id, `ext-${crypto.randomUUID()}`]
+    );
+    await resetStuckGatewayPayouts(pool);
+    const a = (await pool.query(`SELECT status, med_verified, failure_reason FROM referral_redemptions WHERE id = $1`, [r.rows[0].id])).rows[0];
+    expect(a.status).toBe("pending");
+    expect(a.med_verified).toBe(false);
+    expect(String(a.failure_reason)).toMatch(/Veno/);
+    // O que chegou ao gateway (tem external_id) espera o webhook: não mexe
+    const b = (await pool.query(`SELECT status FROM referral_redemptions WHERE id = $1`, [sent.rows[0].id])).rows[0];
+    expect(b.status).toBe("processing");
+  });
+
+  it("meta manual abaixo do preço de loja é recusada ao criar a disputa", async () => {
+    const admin = await user({ role: "admin" });
+    const p = await product(1); // preço de loja R$ 100
+    const res = await request(app)
+      .post("/api/admin/auctions")
+      .set("Cookie", admin.cookie)
+      .send({ productId: p, targetRevenueCents: 5000, revenueMultiplier: 5, startImmediately: false });
+    expect(res.status).toBe(400);
+    expect(String(res.body.error)).toMatch(/preço de loja/);
   });
 
   it("extrato do admin separa CPA, % das recargas seguintes e Indique e Ganhe (pontos na hora)", async () => {

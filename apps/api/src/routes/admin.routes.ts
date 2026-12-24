@@ -15,6 +15,7 @@ import {
   adminUpdatePackageSchema,
   adminUpdateSettingsSchema,
   createAuctionSchema,
+  formatBrlFromCents,
   queueReorderSchema,
   repeatAuctionSchema,
   createProductSchema,
@@ -460,11 +461,18 @@ adminRouter.post("/auctions", async (req, res) => {
   const d = parsed.data;
 
   const prodRes = await pool.query(
-    "SELECT id FROM products WHERE id = $1 AND archived_at IS NULL",
+    "SELECT id, retail_price_cents FROM products WHERE id = $1 AND archived_at IS NULL",
     [d.productId]
   );
   if (prodRes.rowCount === 0) {
     res.status(404).json({ error: "Produto não encontrado" });
+    return;
+  }
+  const retailCents = Number(prodRes.rows[0].retail_price_cents || 0);
+  if (d.targetRevenueCents > 0 && d.targetRevenueCents < retailCents) {
+    res.status(400).json({
+      error: `A meta manual não pode ser menor que o preço de loja do produto (${formatBrlFromCents(retailCents)}): o arremate daria prejuízo.`,
+    });
     return;
   }
 

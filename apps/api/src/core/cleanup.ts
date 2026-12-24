@@ -1,4 +1,5 @@
 import type pg from "pg";
+import { config } from "../config.js";
 import {
   clearAllTimerGuardState,
   resetExpiredUnfundedAuctions,
@@ -20,6 +21,23 @@ import {
  * - Aplica novos limites mensais cuja quarentena de 7 dias já venceu
  * - Remove sessões expiradas e registros de idempotência antigos (>7 dias)
  */
+/**
+ * Saque pago manualmente (padrão): um pedido que ficou "enviando" sem resposta do gateway
+ * (versão antiga, envio automático) volta para "pendente" com aviso, para não prender o saldo.
+ * Com o envio automático ligado não mexe (o envio pode estar em andamento).
+ */
+export async function resetStuckGatewayPayouts(db: Pick<pg.Pool, "query">): Promise<number> {
+  if (config.payoutViaGateway) return 0;
+  const r = await db.query(
+    `UPDATE referral_redemptions
+     SET status = 'pending',
+         med_verified = FALSE,
+         failure_reason = 'Envio automático pelo gateway não foi confirmado. Antes de pagar pelo banco, confira no painel da Veno se este PIX já saiu.'
+     WHERE status = 'processing' AND external_id IS NULL AND mode = 'pix'`
+  );
+  return r.rowCount ?? 0;
+}
+
 export async function runPeriodicCleanup(db: pg.Pool): Promise<void> {
   await db.query(
     `UPDATE payments
@@ -47,6 +65,8 @@ export async function runPeriodicCleanup(db: pg.Pool): Promise<void> {
   await db.query(
     `DELETE FROM idempotency_records WHERE created_at < NOW() - INTERVAL '7 days'`
   );
+
+  await resetStuckGatewayPayouts(db);
 
   // Pontos do Indique e Ganhe que passaram do prazo de MED.
   await releaseReferralRewardPoints().catch((err) => console.error("[referral] liberação de pontos:", err));

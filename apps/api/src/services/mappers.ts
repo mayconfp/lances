@@ -8,6 +8,7 @@ import {
   type ShipmentDto,
 } from "@lances/shared";
 import { publicUserKey } from "../core/public-id.js";
+import { getEffectiveTargetRevenueCents } from "./auction-meta.js";
 
 export function mapProductRow(
   row: Record<string, unknown>,
@@ -96,10 +97,11 @@ export function mapAdminAuctionRow(row: Record<string, unknown>): AuctionDto {
   };
   const targetRevenueCents = Number(row.target_revenue_cents || 0);
   const revenueMultiplier = Number(row.revenue_multiplier ?? 5);
-  const effectiveTargetCents =
-    targetRevenueCents > 0
-      ? targetRevenueCents
-      : Math.round(base.product.retailPriceCents * revenueMultiplier);
+  // Mesmo cálculo que decide o arremate (piso no preço de loja, multiplicador inválido = 5x).
+  const effectiveTargetCents = getEffectiveTargetRevenueCents({
+    ...row,
+    retail_price_cents: base.product.retailPriceCents,
+  });
   const paidTokensSpent =
     row.paid_tokens_spent !== undefined && row.paid_tokens_spent !== null
       ? Number(row.paid_tokens_spent)

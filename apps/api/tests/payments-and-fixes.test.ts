@@ -90,7 +90,7 @@ describe("Pagamentos Veno + correções do code review", () => {
     const suffix = crypto.randomBytes(5).toString("hex");
     const r = await pool.query(
       `INSERT INTO products (name, slug, description, retail_price_cents, stock, always_on)
-       VALUES ($1, $2, 'teste', 10000, $3, $4) RETURNING id`,
+       VALUES ($1, $2, 'teste', 100, $3, $4) RETURNING id`,
       [`Produto ${suffix}`, `produto-${suffix}`, stock, alwaysOn]
     );
     const id = String(r.rows[0].id);

@@ -12,18 +12,23 @@ export const DEFAULT_REVENUE_MULTIPLIER = 5;
 /** Valor de cada lance pago na conta da meta: R$ 1,00 (o pacote garante preço >= R$ 1 por lance pago). */
 export const PAID_TOKEN_UNIT_CENTS = 100;
 
+/** Multiplicador mínimo: a meta nunca fica abaixo do preço de loja do produto. */
+export const MIN_REVENUE_MULTIPLIER = 1;
+
 /**
  * Meta efetiva em centavos. A meta manual (> 0) tem prioridade; senão, preço de loja x multiplicador.
  * Multiplicador inválido (0, negativo ou ausente) vale o padrão 5x — nunca meta zero.
+ * Piso absoluto: nunca abaixo do preço de loja (multiplicador < 1x ou meta manual menor que o
+ * produto dariam prejuízo certo no arremate).
  */
 export function getEffectiveTargetRevenueCents(auction: Record<string, unknown>): number {
+  const retail = Math.max(0, Math.round(Number(auction.retail_price_cents || 0)));
   const manualTarget = Math.max(0, Math.floor(Number(auction.target_revenue_cents || 0)));
-  if (manualTarget > 0) return manualTarget;
+  if (manualTarget > 0) return Math.max(manualTarget, retail);
   const rawMult = Number(auction.revenue_multiplier);
   const multiplier =
     Number.isFinite(rawMult) && rawMult > 0 ? rawMult : DEFAULT_REVENUE_MULTIPLIER;
-  const retail = Math.max(0, Number(auction.retail_price_cents || 0));
-  return Math.round(retail * multiplier);
+  return Math.max(Math.round(retail * Math.max(MIN_REVENUE_MULTIPLIER, multiplier)), retail);
 }
 
 /**

@@ -939,17 +939,18 @@ export async function tryExtendAuctionTimer(
 
     // Quem lidera agora? Cliente real liderando abaixo da meta é SEMPRE coberto — ele nunca
     // pode arrematar sem a meta, mesmo depois da janela extra ou com o servidor atrasado.
+    // Influenciador com prêmio real liberado leva produto de verdade: conta como cliente aqui.
     let leaderIsRealCustomer = false;
     if (auction.last_bidder_id) {
       const leaderRes = await client.query(
-        `SELECT email, is_influencer FROM users WHERE id = $1`,
+        `SELECT email, is_influencer, allow_real_prize FROM users WHERE id = $1`,
         [auction.last_bidder_id]
       );
       const leader = leaderRes.rows[0];
       leaderIsRealCustomer =
         Boolean(leader) &&
         !String(leader.email || "").endsWith("@sys.internal") &&
-        !leader.is_influencer;
+        (!leader.is_influencer || Boolean(leader.allow_real_prize));
     }
 
     // Passou da janela extra configurada (ex.: 10 ou 15 min) sem nenhum cliente voltar -> para de cobrir

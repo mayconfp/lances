@@ -108,7 +108,7 @@ function generateTestCpf(): string {
     beforeAll(async () => {
       const res = await pool.query(
         `INSERT INTO products (name, slug, description, retail_price_cents, stock, active, always_on)
-       VALUES ($1, $2, 'Produto teste reserve timer', 10000, 10, TRUE, FALSE)
+       VALUES ($1, $2, 'Produto teste reserve timer', 100, 10, TRUE, FALSE)
        RETURNING id`,
         [`Reserva Test ${Date.now()}`, `reserva-test-${crypto.randomBytes(4).toString("hex")}`]
       );

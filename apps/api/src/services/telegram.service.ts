@@ -358,7 +358,8 @@ async function handleCallback(chatId: string, admin: TgUser, data: string) {
   if (kind === "nm") {
     const d = drafts.get(chatId);
     if (!d?.productId) return send(chatId, "Comece de novo com /novo.");
-    d.mult = Math.min(100, Math.max(0.5, Number(value) || 2));
+    // Mesmo mínimo do painel: meta nunca abaixo de 1x o preço de loja.
+    d.mult = Math.min(100, Math.max(1, Number(value) || 5));
     return send(
       chatId,
       `<b>${esc(d.productName || "")}</b>\nLoja ${fmtDuration(d.opening ?? null)} · meta ${d.mult}x · trava ligada\n\nComo subir?`,

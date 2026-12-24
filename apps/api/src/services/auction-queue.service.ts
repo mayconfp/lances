@@ -144,7 +144,8 @@ export async function repeatAuction(auctionId: string, addToQueue: boolean): Pro
       a.bid_increment_cents,
       a.bid_cost_tokens,
       a.opening_seconds ?? null,
-      a.auto_extend_enabled,
+      // Trava de meta sempre ligada (mesmo repetindo uma disputa antiga criada sem ela).
+      true,
       a.revenue_multiplier,
       a.target_revenue_cents,
       a.max_duration_seconds ?? null,
