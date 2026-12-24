@@ -41,7 +41,7 @@ import { gatewayRegistry } from "../gateways/gateway.registry.js";
 import { requireAdmin } from "../middleware/auth.js";
 import { wsHub } from "../realtime/ws-hub.js";
 import { AuctionError, finishAuctionNow, getAuctionDtoById } from "../services/auction-engine.service.js";
-import { getPayoutBlockReason } from "../services/commission.service.js";
+import { getPayoutBlockReason, REDEMPTION_CONSUMING_STATUSES } from "../services/commission.service.js";
 import { cpfFingerprint } from "../core/public-id.js";
 import { fillLiveSlotsFromQueue, listQueue, nextQueuePosition, repeatAuction } from "../services/auction-queue.service.js";
 import { createTelegramLinkCode, getTelegramStatus, unlinkTelegram } from "../services/telegram.service.js";
@@ -1573,6 +1573,242 @@ adminRouter.get("/users/:id", async (req, res) => {
       balanceAfter: Number(r.balance_after),
       description: String(r.description),
       createdAt: iso(r.created_at),
+    })),
+  });
+});
+
+/**
+ * Extrato de ganhos de um usuário (afiliado, influenciador ou quem usa o Indique e Ganhe).
+ * Mostra de onde veio cada centavo: CPA, % da 1ª recarga, % das recargas seguintes, revshare,
+ * indicação antiga; o que está retido, liberado, revogado (MED/estorno), sacado e pendente;
+ * prêmios do Indique e Ganhe (lances bônus + pontos) e cada indicado com o que recarregou.
+ * Indicado só gera ganho depois de uma recarga PAGA: cadastro sozinho não gera nada.
+ */
+const EARN_TYPE_SQL = `CASE
+         WHEN rc.kind = 'revshare' THEN 'revshare'
+         WHEN rc.kind = 'referral' THEN 'referral'
+         WHEN rc.details->>'mode' = 'cpa' AND rc.details->>'isFirstPurchase' = 'true' THEN 'cpa'
+         WHEN rc.details->>'isFirstPurchase' = 'true' THEN 'percent_first'
+         WHEN rc.details->>'isFirstPurchase' = 'false' THEN 'percent_repeat'
+         ELSE 'other'
+       END`;
+
+const EARN_TYPE_LABEL: Record<string, string> = {
+  cpa: "CPA (valor fixo na 1ª recarga do indicado)",
+  percent_first: "% da 1ª recarga do indicado",
+  percent_repeat: "% das recargas seguintes do indicado",
+  revshare: "Revshare (% da perda líquida dos indicados)",
+  referral: "Indicação comum (regra antiga)",
+  other: "Outros (registros antigos)",
+};
+const EARN_TYPE_ORDER = ["cpa", "percent_first", "percent_repeat", "revshare", "referral", "other"];
+
+adminRouter.get("/users/:id/earnings", async (req, res) => {
+  const userId = String(req.params.id);
+  if (!UUID_RE.test(userId)) {
+    res.status(400).json({ error: "Usuário inválido" });
+    return;
+  }
+  const exists = await pool.query(`SELECT 1 FROM users WHERE id = $1`, [userId]);
+  if (!exists.rowCount) {
+    res.status(404).json({ error: "Usuário não encontrado" });
+    return;
+  }
+
+  const [byType, commissions, payoutTotals, payouts, rewardTotals, rewards, referredCount, referred] =
+    await Promise.all([
+      pool.query(
+        `SELECT ${EARN_TYPE_SQL} AS earn_type,
+                COUNT(*)::int AS n,
+                COALESCE(SUM(rc.amount_cents) FILTER (WHERE rc.status <> 'revoked'), 0)::bigint AS earned,
+                COALESCE(SUM(rc.amount_cents) FILTER (WHERE rc.status = 'holding'), 0)::bigint AS holding,
+                COALESCE(SUM(rc.amount_cents) FILTER (WHERE rc.status IN ('available', 'paid')), 0)::bigint AS released,
+                COALESCE(SUM(rc.amount_cents) FILTER (WHERE rc.status = 'revoked'), 0)::bigint AS revoked
+         FROM referral_commissions rc
+         WHERE rc.beneficiary_user_id = $1
+         GROUP BY 1`,
+        [userId]
+      ),
+      pool.query(
+        `SELECT rc.id, rc.kind, rc.rate_bps, rc.amount_cents, rc.status, rc.releases_at, rc.created_at,
+                rc.details, rc.referred_user_id, ru.name AS referred_name, ru.deleted_at AS referred_deleted_at,
+                p.amount_cents AS payment_amount_cents, p.status AS payment_status,
+                ${EARN_TYPE_SQL} AS earn_type
+         FROM referral_commissions rc
+         LEFT JOIN users ru ON ru.id = rc.referred_user_id
+         LEFT JOIN payments p ON p.id = rc.payment_id
+         WHERE rc.beneficiary_user_id = $1
+         ORDER BY rc.created_at DESC
+         LIMIT 100`,
+        [userId]
+      ),
+      pool.query(
+        `SELECT
+           COALESCE(SUM(amount_cents) FILTER (WHERE kind <> 'prize' AND mode = 'pix' AND status = 'completed'), 0)::bigint AS paid_pix,
+           COALESCE(SUM(amount_cents) FILTER (WHERE kind <> 'prize' AND mode = 'pix' AND status IN ('pending', 'processing')), 0)::bigint AS requested,
+           COALESCE(SUM(amount_cents) FILTER (WHERE kind <> 'prize' AND mode = 'tokens' AND status = 'completed'), 0)::bigint AS to_tokens,
+           COALESCE(SUM(amount_cents) FILTER (WHERE kind <> 'prize' AND status IN ('rejected', 'failed')), 0)::bigint AS rejected,
+           COALESCE(SUM(amount_cents) FILTER (WHERE kind <> 'prize' AND status = ANY($2::text[])), 0)::bigint AS consuming,
+           COALESCE(SUM(amount_cents) FILTER (WHERE kind = 'prize' AND status = 'completed'), 0)::bigint AS prize_paid,
+           COALESCE(SUM(amount_cents) FILTER (WHERE kind = 'prize' AND status IN ('pending', 'processing')), 0)::bigint AS prize_pending
+         FROM referral_redemptions WHERE user_id = $1`,
+        [userId, REDEMPTION_CONSUMING_STATUSES]
+      ),
+      pool.query(
+        `SELECT id, kind, mode, amount_cents, tokens_credited, status, paid_manually,
+                receipt_upload_id IS NOT NULL AS has_receipt, created_at, processed_at, failure_reason
+         FROM referral_redemptions
+         WHERE user_id = $1
+         ORDER BY created_at DESC
+         LIMIT 100`,
+        [userId]
+      ),
+      pool.query(
+        `SELECT COUNT(*) FILTER (WHERE revoked_at IS NULL)::int AS friends,
+                COUNT(*) FILTER (WHERE revoked_at IS NOT NULL)::int AS revoked,
+                COALESCE(SUM(bonus_tokens) FILTER (WHERE revoked_at IS NULL), 0)::bigint AS bonus,
+                COALESCE(SUM(rebuy_points) FILTER (WHERE revoked_at IS NULL), 0)::bigint AS points
+         FROM referral_reward_grants WHERE beneficiary_user_id = $1`,
+        [userId]
+      ),
+      pool.query(
+        `SELECT g.id, g.referred_user_id, g.package_name, g.bonus_tokens, g.rebuy_points,
+                g.points_status, g.revoked_at, g.created_at, ru.name AS referred_name,
+                ru.deleted_at AS referred_deleted_at, p.amount_cents AS payment_amount_cents
+         FROM referral_reward_grants g
+         LEFT JOIN users ru ON ru.id = g.referred_user_id
+         LEFT JOIN payments p ON p.id = g.payment_id
+         WHERE g.beneficiary_user_id = $1
+         ORDER BY g.created_at DESC
+         LIMIT 100`,
+        [userId]
+      ),
+      pool.query(`SELECT COUNT(*)::int AS n FROM users WHERE referred_by_user_id = $1`, [userId]),
+      pool.query(
+        `SELECT r.id, r.name, r.created_at, r.deleted_at,
+                pay.first_paid_at, pay.recharges, pay.recharged_cents, pay.med_count,
+                (SELECT COALESCE(SUM(rc.amount_cents), 0)::bigint FROM referral_commissions rc
+                  WHERE rc.beneficiary_user_id = $1 AND rc.referred_user_id = r.id
+                    AND rc.status <> 'revoked') AS commission_cents
+         FROM users r
+         LEFT JOIN LATERAL (
+           SELECT MIN(p.paid_at) FILTER (WHERE p.kind = 'token_package' AND p.status = 'paid') AS first_paid_at,
+                  COUNT(*) FILTER (WHERE p.kind = 'token_package' AND p.status = 'paid')::int AS recharges,
+                  COALESCE(SUM(p.amount_cents) FILTER (WHERE p.kind = 'token_package' AND p.status = 'paid'), 0)::bigint AS recharged_cents,
+                  COUNT(*) FILTER (WHERE p.status IN ('contested', 'chargedback', 'refunded') OR p.refund_status IS NOT NULL)::int AS med_count
+           FROM payments p WHERE p.user_id = r.id
+         ) pay ON TRUE
+         WHERE r.referred_by_user_id = $1
+         ORDER BY r.created_at DESC
+         LIMIT 200`,
+        [userId]
+      ),
+    ]);
+
+  const iso = (v: unknown) => (v ? new Date(String(v)).toISOString() : null);
+  const nameOf = (name: unknown, deletedAt: unknown) =>
+    deletedAt ? "Conta excluída" : String(name || "—");
+
+  const typeRows = new Map(byType.rows.map((r) => [String(r.earn_type), r]));
+  const types = EARN_TYPE_ORDER.filter((k) => typeRows.has(k)).map((k) => {
+    const r = typeRows.get(k)!;
+    return {
+      key: k,
+      label: EARN_TYPE_LABEL[k],
+      count: Number(r.n),
+      earnedCents: Number(r.earned),
+      holdingCents: Number(r.holding),
+      releasedCents: Number(r.released),
+      revokedCents: Number(r.revoked),
+    };
+  });
+  const sum = (f: (t: (typeof types)[number]) => number) => types.reduce((acc, t) => acc + f(t), 0);
+  const pt = payoutTotals.rows[0];
+  const releasedCents = sum((t) => t.releasedCents);
+  const rawBalanceCents = releasedCents - Number(pt.consuming);
+  const rt = rewardTotals.rows[0];
+
+  res.json({
+    summary: {
+      earnedCents: sum((t) => t.earnedCents),
+      holdingCents: sum((t) => t.holdingCents),
+      releasedCents,
+      revokedCents: sum((t) => t.revokedCents),
+      paidPixCents: Number(pt.paid_pix),
+      requestedCents: Number(pt.requested),
+      convertedToTokensCents: Number(pt.to_tokens),
+      rejectedCents: Number(pt.rejected),
+      availableCents: Math.max(0, rawBalanceCents),
+      // Negativo = sacou comissão que depois foi revogada (MED): novos saques ficam bloqueados.
+      rawBalanceCents,
+      prizePaidCents: Number(pt.prize_paid),
+      prizePendingCents: Number(pt.prize_pending),
+    },
+    byType: types,
+    referralRewards: {
+      friendsRewarded: Number(rt.friends),
+      revokedFriends: Number(rt.revoked),
+      bonusTokens: Number(rt.bonus),
+      rebuyPoints: Number(rt.points),
+      items: rewards.rows.map((r) => ({
+        id: String(r.id),
+        referredUserId: String(r.referred_user_id),
+        referredName: nameOf(r.referred_name, r.referred_deleted_at),
+        packageName: String(r.package_name || ""),
+        rechargeCents: r.payment_amount_cents === null ? null : Number(r.payment_amount_cents),
+        bonusTokens: Number(r.bonus_tokens),
+        rebuyPoints: Number(r.rebuy_points),
+        status: r.revoked_at ? "revoked" : String(r.points_status || "released"),
+        createdAt: iso(r.created_at),
+      })),
+    },
+    referred: {
+      total: Number(referredCount.rows[0].n),
+      items: referred.rows.map((r) => ({
+        userId: String(r.id),
+        name: nameOf(r.name, r.deleted_at),
+        signupAt: iso(r.created_at),
+        firstPaidAt: iso(r.first_paid_at),
+        recharges: Number(r.recharges || 0),
+        rechargedCents: Number(r.recharged_cents || 0),
+        medCount: Number(r.med_count || 0),
+        commissionCents: Number(r.commission_cents || 0),
+      })),
+    },
+    commissions: commissions.rows.map((r) => {
+      const d = (r.details || {}) as Record<string, unknown>;
+      return {
+        id: String(r.id),
+        type: String(r.earn_type),
+        typeLabel: EARN_TYPE_LABEL[String(r.earn_type)] || "Outros",
+        referredName: r.referred_user_id ? nameOf(r.referred_name, r.referred_deleted_at) : "—",
+        baseCents:
+          String(r.kind) === "revshare"
+            ? Number(d.netLossCents || 0)
+            : r.payment_amount_cents === null
+              ? null
+              : Number(r.payment_amount_cents),
+        paymentStatus: r.payment_status ? String(r.payment_status) : null,
+        rateBps: Number(r.rate_bps || 0),
+        amountCents: Number(r.amount_cents),
+        limitedBy: d.limitedBy ? String(d.limitedBy) : null,
+        status: String(r.status),
+        releasesAt: iso(r.releases_at),
+        createdAt: iso(r.created_at),
+      };
+    }),
+    payouts: payouts.rows.map((r) => ({
+      id: String(r.id),
+      kind: String(r.kind),
+      mode: String(r.mode),
+      amountCents: Number(r.amount_cents),
+      tokensCredited: Number(r.tokens_credited || 0),
+      status: String(r.status),
+      paidManually: Boolean(r.paid_manually),
+      hasReceipt: Boolean(r.has_receipt),
+      failureReason: r.failure_reason ? String(r.failure_reason) : null,
+      createdAt: iso(r.created_at),
+      processedAt: iso(r.processed_at),
     })),
   });
 });
@@ -3307,6 +3543,14 @@ adminRouter.post("/payouts/:id", async (req, res) => {
       requestId: req.requestId,
     });
     res.json({ ok: true, status: "rejected" });
+    return;
+  }
+
+  // Saque é pago manualmente (PIX pelo banco + comprovante). Envio automático só se ligado no servidor.
+  if (!config.payoutViaGateway) {
+    res.status(409).json({
+      error: "Os saques são pagos manualmente: faça o PIX pelo banco e use \"Já paguei (comprovante)\".",
+    });
     return;
   }
 

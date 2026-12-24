@@ -60,6 +60,11 @@ export const config = {
   referralWindowMonths: 12,
   referralPayoutMinCents: 2000,
   videoRewardBonusTokens: 10,
+  /**
+   * Saques: por padrão o admin faz o PIX por fora e anexa o comprovante. Envio automático pelo
+   * gateway (Cash Out) só com PAYOUT_VIA_GATEWAY=true.
+   */
+  payoutViaGateway: (process.env.PAYOUT_VIA_GATEWAY || "").trim().toLowerCase() === "true",
 
   // Cloudflare R2 (S3 compatível): fotos, vídeos de envio e comprovantes.
   // Os arquivos vão do navegador direto para o R2 (URL pré-assinada), sem passar pela VPS.

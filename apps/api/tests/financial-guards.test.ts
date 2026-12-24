@@ -280,10 +280,10 @@ describe("Blindagens financeiras contra prejuízo", () => {
     const paymentId = String(pRes.rows[0].id);
     await confirmPaymentPaid(paymentId, { manualByAdmin: admin.id }, { actorUserId: admin.id });
 
-    // Lances bônus entram na hora; os 3 pontos ficam retidos pelo prazo do MED (não entram no saldo).
+    // Lances bônus e os 3 pontos entram na hora em que a recarga do amigo é paga.
     let refRow = (await pool.query(`SELECT bonus_tokens, rebuy_points FROM users WHERE id = $1`, [referrer.id])).rows[0];
     expect(Number(refRow.bonus_tokens)).toBe(10);
-    expect(Number(refRow.rebuy_points)).toBe(0);
+    expect(Number(refRow.rebuy_points)).toBe(3);
 
     // Estorno do pagamento -> revoga bônus + pontos e marca revoked_at
     await applyChargeStatus(paymentId, { status: "refunded", rawStatus: "refunded" });

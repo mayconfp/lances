@@ -31,6 +31,7 @@ import { AdminReviewRegisterCard } from "./AdminReviewRegisterCard";
 import { AdminSecurity2faCard } from "./AdminSecurity2faCard";
 import { MEDIA_ACCEPT, uploadMedia } from "@/lib/upload";
 import { AdminTelegramCard } from "./AdminTelegramCard";
+import { AdminUserDetail } from "./AdminUserDetail";
 
 export function AdminFinancialTab({
   health,
@@ -355,6 +356,7 @@ export interface AdminAffiliateRow {
 
 export interface AdminPayoutRow {
   id: string;
+  userId?: string;
   userName: string;
   userEmail?: string;
   kind?: string;
@@ -418,6 +420,7 @@ export function AdminAffiliatesTab({
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [filter, setFilter] = useState<"open" | "all">("open");
+  const [detailUserId, setDetailUserId] = useState<string | null>(null);
 
   const handleAdd = async (e: FormEvent) => {
     e.preventDefault();
@@ -445,31 +448,27 @@ export function AdminAffiliatesTab({
   };
 
   const verifyMed = async (id: string) => {
-    const res = await apiFetch<{ clean: boolean; refundedCount: number }>(
+    const res = await apiFetch<{ clean: boolean; refundedCount: number; blockReason?: string | null }>(
       `/api/admin/payouts/${id}/verify`
     );
     alert(
       res.clean
-        ? "Verificação anti-MED OK: nenhum estorno encontrado!"
-        : `Atenção: ${res.refundedCount} compra(s) reembolsada(s)/contestada(s) encontrada(s)!`
+        ? "Verificação anti-MED OK: pode fazer o PIX pelo banco e depois anexar o comprovante."
+        : res.blockReason
+          ? `Não pague este saque: ${res.blockReason}`
+          : `Atenção: ${res.refundedCount} compra(s) reembolsada(s)/contestada(s) encontrada(s)!`
     );
     onRefresh();
   };
 
-  const process = async (id: string, action: "complete" | "reject") => {
-    if (action === "complete" && !confirm("Enviar este PIX agora pelo gateway? É dinheiro real.")) return;
-    if (action === "reject" && !confirm("Recusar este saque? O valor volta ao saldo do afiliado.")) return;
+  const process = async (id: string, action: "reject") => {
+    if (!confirm("Recusar este saque? O valor volta ao saldo do afiliado.")) return;
     setBusy(id);
     try {
-      const res = await apiFetch<{ status: string; failureReason?: string | null }>(
-        `/api/admin/payouts/${id}`,
-        { method: "POST", body: JSON.stringify({ action }) }
-      );
-      if (res.status === "failed") {
-        alert(`O PIX não foi enviado: ${res.failureReason || "recusado pelo gateway"}. O valor voltou ao saldo do usuário.`);
-      } else if (res.status === "processing") {
-        alert("PIX enviado ao gateway. A confirmação chega pelo webhook.");
-      }
+      await apiFetch<{ status: string }>(`/api/admin/payouts/${id}`, {
+        method: "POST",
+        body: JSON.stringify({ action }),
+      });
     } catch (err) {
       alert(err instanceof Error ? err.message : "Erro ao processar saque");
     } finally {
@@ -709,8 +708,9 @@ export function AdminAffiliatesTab({
             </p>
             <p>
               <strong>6. Aprovação de saque PIX:</strong> quando o afiliado solicita saque, clique primeiro em{" "}
-              <strong>Checar MED</strong> para o sistema auditar se houve estorno nos indicados dele e depois em{" "}
-              <strong>Pagar via gateway</strong> (ou <strong>Já paguei</strong> anexando comprovante).
+              <strong>Checar MED</strong> para o sistema auditar se houve estorno nos indicados dele. Depois faça
+              o PIX do valor pelo app do banco e clique em <strong>Já paguei (comprovante)</strong> anexando o
+              comprovante: o sistema confere tudo de novo na hora antes de marcar como pago.
             </p>
           </details>
         </div>
@@ -769,7 +769,14 @@ export function AdminAffiliatesTab({
                     <td className="px-4 py-3 tabular-nums font-bold">
                       {a.earnedCents !== undefined ? formatBrlFromCents(a.earnedCents) : "—"}
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-4 py-3 whitespace-nowrap space-x-3">
+                      <button
+                        type="button"
+                        onClick={() => setDetailUserId(a.userId)}
+                        className="text-xs font-bold text-royal hover:underline"
+                      >
+                        Extrato
+                      </button>
                       <button type="button" onClick={() => startEdit(a)} className="text-xs font-bold text-royal hover:underline">
                         Editar
                       </button>
@@ -819,7 +826,18 @@ export function AdminAffiliatesTab({
                 {visiblePayouts.map((p) => (
                   <tr key={p.id} className="align-top">
                     <td className="px-3 py-2">
-                      <p className="font-bold text-ink">{p.userName}</p>
+                      <p className="font-bold text-ink">
+                        {p.userName}
+                        {p.userId && (
+                          <button
+                            type="button"
+                            onClick={() => setDetailUserId(p.userId!)}
+                            className="ml-2 text-[11px] font-bold text-royal hover:underline"
+                          >
+                            ver extrato
+                          </button>
+                        )}
+                      </p>
                       <p className="text-[11px] text-muted">
                         {p.userEmail} ·{" "}
                         {p.kind === "prize" ? (
@@ -877,15 +895,8 @@ export function AdminAffiliatesTab({
                         )}
                         {p.status === "pending" && p.medVerified && (
                           <>
-                            <button
-                              type="button"
-                              disabled={busy === p.id}
-                              onClick={() => process(p.id, "complete")}
-                              className="btn-primary !py-1.5 !px-2.5 text-xs"
-                            >
-                              Pagar via gateway
-                            </button>
-                            <label className="btn-secondary !py-1.5 !px-2.5 text-xs cursor-pointer">
+                            {/* Saque é pago manualmente: PIX pelo app do banco + comprovante. */}
+                            <label className="btn-primary !py-1.5 !px-2.5 text-xs cursor-pointer">
                               <Upload className="w-3.5 h-3.5" />
                               Já paguei (comprovante)
                               <input
@@ -941,6 +952,15 @@ export function AdminAffiliatesTab({
         )}
         {payoutsPager}
       </div>
+
+      {detailUserId && (
+        <AdminUserDetail
+          userId={detailUserId}
+          affiliates={affiliates.map((a) => ({ userId: a.userId, name: a.name, code: a.code }))}
+          onClose={() => setDetailUserId(null)}
+          onChanged={onRefresh}
+        />
+      )}
     </div>
   );
 }

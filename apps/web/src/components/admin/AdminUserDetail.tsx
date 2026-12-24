@@ -15,6 +15,7 @@ import { useCallback, useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { ModalPortal } from "./ModalPortal";
 import { AdminUserAffiliateCard, type UserAffiliateInfo } from "./AdminUserAffiliateCard";
+import { AdminUserEarningsCard } from "./AdminUserEarningsCard";
 import { AdminUserRecoveryCard } from "./AdminUserRecoveryCard";
 
 export interface AdminReferrer {
@@ -479,6 +480,8 @@ export function AdminUserDetail({
                 onChanged();
               }}
             />
+
+            <AdminUserEarningsCard key={`earn-${u.id}`} userId={u.id} />
 
             <AdminUserRecoveryCard
               userId={u.id}

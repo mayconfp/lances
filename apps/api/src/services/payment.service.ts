@@ -513,37 +513,41 @@ async function creditPurchaseCommissionInTx(client: pg.PoolClient, pay: Record<s
     if (bonusTokens === 0 && rebuyPoints === 0) return;
 
     const packageName = String(pkg.name || "");
-    // Lances bônus entram na hora (não viram dinheiro nem produto sem alguém pagar).
-    // Pontos de recompra podem virar produto na Loja de recompra: ficam retidos pelo prazo
-    // do MED da recarga do amigo e são liberados por releaseReferralRewardPoints().
+    // Lances bônus e pontos de recompra entram NA HORA em que a recarga do amigo é paga
+    // (decisão do negócio). Se essa recarga sofrer MED/estorno, reversePaymentInTx tira de
+    // volta o que ainda estiver no saldo. ON CONFLICT: 1x por amigo, mesmo com webhook repetido.
     const grantRes = await client.query(
       `INSERT INTO referral_reward_grants (
          beneficiary_user_id, referred_user_id, payment_id, package_id,
          package_name, bonus_tokens, rebuy_points, points_status, points_release_at
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7,
-               CASE WHEN $7 > 0 THEN 'holding' ELSE 'released' END,
-               CASE WHEN $7 > 0 THEN NOW() + make_interval(days => $8) ELSE NULL END)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, 'released', NULL)
        ON CONFLICT (referred_user_id) DO NOTHING
        RETURNING id`,
-      [
-        benId,
-        pay.user_id,
-        paymentId,
-        pay.package_id,
-        packageName,
-        bonusTokens,
-        rebuyPoints,
-        Math.max(0, Number(settings.commission_hold_days) || 0),
-      ]
+      [benId, pay.user_id, paymentId, pay.package_id, packageName, bonusTokens, rebuyPoints]
     );
     if (!grantRes.rowCount) return;
 
-    if (bonusTokens > 0) {
-      await client.query(`UPDATE users SET bonus_tokens = bonus_tokens + $1 WHERE id = $2`, [
-        bonusTokens,
-        benId,
-      ]);
+    const uUpd = await client.query(
+      `UPDATE users
+       SET bonus_tokens = bonus_tokens + $1,
+           rebuy_points = rebuy_points + $2
+       WHERE id = $3
+       RETURNING rebuy_points`,
+      [bonusTokens, rebuyPoints, benId]
+    );
+    if (rebuyPoints > 0 && uUpd.rowCount) {
+      await client.query(
+        `INSERT INTO rebuy_ledger (user_id, kind, points_delta, balance_after, reference_id, description)
+         VALUES ($1, 'rebuy_credit', $2, $3, $4, $5)`,
+        [
+          benId,
+          rebuyPoints,
+          Number(uUpd.rows[0]?.rebuy_points || 0),
+          paymentId,
+          `Bônus de indicação (1ª recarga de amigo — ${packageName})`,
+        ]
+      );
     }
 
     await writeAuditLog(
@@ -729,7 +733,7 @@ async function reversePaymentInTx(
     const bonusRevoke = ben
       ? Math.min(Number(grant.bonus_tokens || 0), Number(ben.bonus_tokens || 0))
       : 0;
-    // Pontos ainda retidos nunca entraram no saldo: só cancela a liberação.
+    // Pontos "holding" (grants antigos, antes da 026) nunca entraram no saldo: só cancela a liberação.
     const rebuyRevoke =
       ben && grant.points_status !== "holding"
         ? Math.min(Number(grant.rebuy_points || 0), Number(ben.rebuy_points || 0))
@@ -1277,8 +1281,9 @@ export async function applyPayoutStatus(
 }
 
 /**
- * Libera os pontos do Indique e Ganhe cujo prazo de MED terminou. Só libera se a recarga do
- * amigo segue paga; contestada espera; estornada cancela.
+ * Pontos do Indique e Ganhe agora entram na hora. Esta rotina só libera grants antigos que
+ * ficaram "retidos" na versão anterior (a migração 026 antecipa o prazo deles). Só libera se a
+ * recarga do amigo segue paga; contestada espera; estornada cancela.
  */
 export async function releaseReferralRewardPoints(limit = 50): Promise<number> {
   return withTransaction(async (client) => {

@@ -29,7 +29,7 @@ describe("Afiliados (Indique e Ganhe): lances e pontos configuráveis por plano 
   const userIds: string[] = [];
   const packageIds: string[] = [];
 
-  /** Simula o fim do prazo de retenção dos pontos e roda a liberação. */
+  /** A rotina de liberação não pode dar os pontos 2x (eles já entraram na hora). */
   async function releaseNow(beneficiaryId: string) {
     await pool.query(
       `UPDATE referral_reward_grants SET points_release_at = NOW() - INTERVAL '1 second'
@@ -159,19 +159,23 @@ describe("Afiliados (Indique e Ganhe): lances e pontos configuráveis por plano 
       { actorUserId: admin.id, requestId: "t-a1" }
     );
 
-    // Lances bônus entram na hora; os pontos ficam retidos pelo prazo do MED.
+    // Lances bônus e pontos entram NA HORA em que a recarga do amigo é paga.
     let refRow = (
       await pool.query(`SELECT bonus_tokens, rebuy_points FROM users WHERE id = $1`, [referrer.id])
     ).rows[0];
     expect(Number(refRow.bonus_tokens)).toBe(10);
-    expect(Number(refRow.rebuy_points)).toBe(0);
-    const held = await pool.query(
-      `SELECT points_status, points_release_at > NOW() + INTERVAL '6 days' AS far FROM referral_reward_grants WHERE referred_user_id = $1`,
+    expect(Number(refRow.rebuy_points)).toBe(3);
+    const grantA = await pool.query(
+      `SELECT points_status FROM referral_reward_grants WHERE referred_user_id = $1`,
       [friendA.id]
     );
-    expect(held.rows[0].points_status).toBe("holding");
-    expect(held.rows[0].far).toBe(true);
-    // Prazo vencido: a rotina libera os pontos
+    expect(grantA.rows[0].points_status).toBe("released");
+    const ledgerA = await pool.query(
+      `SELECT points_delta FROM rebuy_ledger WHERE user_id = $1 AND kind = 'rebuy_credit'`,
+      [referrer.id]
+    );
+    expect(ledgerA.rows.map((r) => Number(r.points_delta))).toEqual([3]);
+    // A rotina antiga de liberação não credita de novo
     await releaseNow(referrer.id);
     refRow = (
       await pool.query(`SELECT bonus_tokens, rebuy_points FROM users WHERE id = $1`, [referrer.id])

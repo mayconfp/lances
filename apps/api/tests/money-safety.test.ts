@@ -10,6 +10,7 @@ import { createSession, hashPassword } from "../src/services/auth.service.js";
 import { computePurchaseCommission } from "../src/services/commission-rules.js";
 import { getPayoutBlockReason } from "../src/services/commission.service.js";
 import {
+  confirmPaymentPaid,
   createAuctionWinPixPayment,
   expireUnpaidAuctionWins,
 } from "../src/services/payment.service.js";
@@ -35,6 +36,7 @@ describe("Proteções de dinheiro: MED, saques, entregas, arremate e influenciad
   const userIds: string[] = [];
   const productIds: string[] = [];
   const auctionIds: string[] = [];
+  const packageIds: string[] = [];
 
   async function user(opts: { role?: "user" | "admin"; influencer?: boolean; points?: number } = {}) {
     const s = crypto.randomBytes(5).toString("hex");
@@ -90,6 +92,11 @@ describe("Proteções de dinheiro: MED, saques, entregas, arremate e influenciad
   }
 
   afterAll(async () => {
+    await pool.query(`DELETE FROM referral_commissions WHERE beneficiary_user_id = ANY($1::uuid[])`, [userIds]);
+    await pool.query(`DELETE FROM referral_reward_grants WHERE beneficiary_user_id = ANY($1::uuid[])`, [userIds]);
+    await pool.query(`DELETE FROM affiliates WHERE user_id = ANY($1::uuid[])`, [userIds]);
+    await pool.query(`DELETE FROM payments WHERE user_id = ANY($1::uuid[])`, [userIds]);
+    await pool.query(`DELETE FROM bid_packages WHERE id = ANY($1::uuid[])`, [packageIds]).catch(() => {});
     await pool.query(`DELETE FROM payments WHERE auction_id = ANY($1::uuid[])`, [auctionIds]);
     await pool.query(`DELETE FROM shipments WHERE auction_id = ANY($1::uuid[]) OR user_id = ANY($2::uuid[])`, [
       auctionIds,
@@ -229,5 +236,87 @@ describe("Proteções de dinheiro: MED, saques, entregas, arremate e influenciad
     expect(res.status).toBe(403);
     const stock = await pool.query(`SELECT stock FROM products WHERE id = $1`, [p]);
     expect(Number(stock.rows[0].stock)).toBe(5);
+  });
+
+  it("extrato do admin separa CPA, % das recargas seguintes e Indique e Ganhe (pontos na hora)", async () => {
+    const admin = await user({ role: "admin" });
+    const pay = async (userId: string, cents: number, packageId: string | null = null) => {
+      const r = await pool.query(
+        `INSERT INTO payments (user_id, kind, package_id, provider, external_id, status, amount_cents,
+                               paid_tokens, bonus_tokens, pix_qr_code, pix_copy_paste, expires_at)
+         VALUES ($1, 'token_package', $2, 'mock', $3, 'pending', $4, $5, 0, 'q', 'c', NOW() + INTERVAL '30 minutes')
+         RETURNING id`,
+        [userId, packageId, `ex-${crypto.randomUUID()}`, cents, Math.floor(cents / 100)]
+      );
+      await confirmPaymentPaid(String(r.rows[0].id), { manualByAdmin: admin.id }, { actorUserId: admin.id });
+    };
+
+    // Influenciador em CPA (R$ 10 na 1ª) + 10% nas recargas seguintes
+    const inf = await user();
+    await pool.query(
+      `INSERT INTO affiliates (user_id, code, kind, purchase_mode, commission_bps, first_purchase_bps, revshare_bps, active)
+       VALUES ($1, $2, 'influencer', 'cpa', 1000, 0, 0, TRUE)`,
+      [inf.id, `EX${crypto.randomBytes(4).toString("hex").toUpperCase()}`]
+    );
+    const fan = await user();
+    await pool.query(
+      `UPDATE users SET referred_by_user_id = $1, referred_at = NOW() - INTERVAL '1 minute' WHERE id = $2`,
+      [inf.id, fan.id]
+    );
+    await pay(fan.id, 5000);
+    await pay(fan.id, 10000);
+
+    const r = await request(app).get(`/api/admin/users/${inf.id}/earnings`).set("Cookie", admin.cookie);
+    expect(r.status).toBe(200);
+    const byKey = Object.fromEntries(
+      (r.body.byType as { key: string; count: number; earnedCents: number }[]).map((t) => [t.key, t])
+    );
+    expect(byKey.cpa.count).toBe(1);
+    expect(byKey.cpa.earnedCents).toBe(1000);
+    expect(byKey.percent_repeat.count).toBe(1);
+    expect(byKey.percent_repeat.earnedCents).toBeGreaterThan(0);
+    expect(r.body.summary.earnedCents).toBe(byKey.cpa.earnedCents + byKey.percent_repeat.earnedCents);
+    // Recém-criada: tudo retido, nada disponível para saque ainda
+    expect(r.body.summary.holdingCents).toBe(r.body.summary.earnedCents);
+    expect(r.body.summary.availableCents).toBe(0);
+    expect(r.body.referred.total).toBe(1);
+    expect(r.body.referred.items[0].recharges).toBe(2);
+    expect(r.body.referred.items[0].rechargedCents).toBe(15000);
+    expect(r.body.referred.items[0].commissionCents).toBe(r.body.summary.earnedCents);
+
+    // Indique e Ganhe: usuário comum ganha lances + pontos NA HORA da 1ª recarga paga do amigo
+    const pk = await pool.query(
+      `INSERT INTO bid_packages (name, price_cents, paid_tokens, bonus_tokens, active, sort_order,
+                                 referral_bonus_tokens, referral_rebuy_points)
+       VALUES ($1, 2000, 20, 0, FALSE, 999, 5, 2) RETURNING id`,
+      [`ex-${crypto.randomBytes(3).toString("hex")}`]
+    );
+    packageIds.push(String(pk.rows[0].id));
+    const common = await user();
+    const friend = await user();
+    // Cadastro sozinho não gera nada
+    await pool.query(
+      `UPDATE users SET referred_by_user_id = $1, referred_at = NOW() - INTERVAL '1 minute' WHERE id = $2`,
+      [common.id, friend.id]
+    );
+    const before = await request(app).get(`/api/admin/users/${common.id}/earnings`).set("Cookie", admin.cookie);
+    expect(before.body.referralRewards.friendsRewarded).toBe(0);
+    expect(before.body.referred.items[0].firstPaidAt).toBeNull();
+
+    await pay(friend.id, 2000, String(pk.rows[0].id));
+    const pts = await pool.query(`SELECT bonus_tokens, rebuy_points FROM users WHERE id = $1`, [common.id]);
+    expect(Number(pts.rows[0].bonus_tokens)).toBe(5);
+    expect(Number(pts.rows[0].rebuy_points)).toBe(2);
+
+    const after = await request(app).get(`/api/admin/users/${common.id}/earnings`).set("Cookie", admin.cookie);
+    expect(after.body.referralRewards.friendsRewarded).toBe(1);
+    expect(after.body.referralRewards.bonusTokens).toBe(5);
+    expect(after.body.referralRewards.rebuyPoints).toBe(2);
+    expect(after.body.referralRewards.items[0].status).toBe("released");
+    expect(after.body.byType).toEqual([]);
+
+    // Usuário comum não acessa o extrato do admin
+    const denied = await request(app).get(`/api/admin/users/${common.id}/earnings`).set("Cookie", common.cookie);
+    expect([401, 403]).toContain(denied.status);
   });
 });

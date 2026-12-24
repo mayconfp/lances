@@ -467,8 +467,9 @@ describe("Pagamentos Veno + correções do code review", () => {
     expect(results.map((r) => r.status).sort()).toEqual([200, 400]);
   });
 
-  it("admin: saque exige MED verificado, sai só de pending e não pode ser revertido", async () => {
+  it("admin: saque manual por padrão; com envio pelo gateway ligado exige MED verificado, sai só de pending e não pode ser revertido", async () => {
     const admin = await createUser({ role: "admin" });
+    const previousViaGateway = config.payoutViaGateway;
     const u = await createUser();
     await grantAvailableCommission(u.id, 5000, "referral");
     const req1 = await request(app)
@@ -479,6 +480,14 @@ describe("Pagamentos Veno + correções do code review", () => {
     const red = await pool.query(`SELECT id FROM referral_redemptions WHERE user_id = $1`, [u.id]);
     const id = String(red.rows[0].id);
 
+    // Padrão: saque é manual (PIX pelo banco + comprovante); o envio pelo gateway é recusado.
+    config.payoutViaGateway = false;
+    const manualOnly = await request(app).post(`/api/admin/payouts/${id}`).set("Cookie", admin.cookie).send({ action: "complete" });
+    expect(manualOnly.status).toBe(409);
+    expect(manualOnly.body.error).toMatch(/manualmente/);
+
+    config.payoutViaGateway = true;
+    try {
     const noMed = await request(app).post(`/api/admin/payouts/${id}`).set("Cookie", admin.cookie).send({ action: "complete" });
     expect(noMed.status).toBe(409);
 
@@ -491,6 +500,9 @@ describe("Pagamentos Veno + correções do code review", () => {
     expect(flip.status).toBe(409);
     const again = await request(app).post(`/api/admin/payouts/${id}`).set("Cookie", admin.cookie).send({ action: "complete" });
     expect(again.status).toBe(409);
+    } finally {
+      config.payoutViaGateway = previousViaGateway;
+    }
   });
 
   it("gerente não consegue tomar afiliado de outra equipe", async () => {
