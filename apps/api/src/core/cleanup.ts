@@ -7,7 +7,11 @@ import {
 import { cleanupStaleUploads } from "../services/media.service.js";
 import { fillLiveSlotsFromQueue } from "../services/auction-queue.service.js";
 import { settlePendingRevshare } from "../services/revshare.service.js";
-import { reconcileOpenCharges } from "../services/payment.service.js";
+import {
+  expireUnpaidAuctionWins,
+  reconcileOpenCharges,
+  releaseReferralRewardPoints,
+} from "../services/payment.service.js";
 
 /**
  * Rotina periódica de higiene (padrão seatify-events _periodic_cleanup_task):
@@ -43,6 +47,11 @@ export async function runPeriodicCleanup(db: pg.Pool): Promise<void> {
   await db.query(
     `DELETE FROM idempotency_records WHERE created_at < NOW() - INTERVAL '7 days'`
   );
+
+  // Pontos do Indique e Ganhe que passaram do prazo de MED.
+  await releaseReferralRewardPoints().catch((err) => console.error("[referral] liberação de pontos:", err));
+  // Arremates não pagos no prazo do painel: cancela e devolve a unidade ao estoque.
+  await expireUnpaidAuctionWins().catch((err) => console.error("[arremate] prazo de pagamento:", err));
 
   // Revshare de afiliados: apura indicados que zeraram o saldo de lances.
   await settlePendingRevshare().catch((err) => console.error("[revshare] tick error:", err));

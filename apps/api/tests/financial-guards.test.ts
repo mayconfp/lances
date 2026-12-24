@@ -134,11 +134,14 @@ describe("Blindagens financeiras contra prejuízo", () => {
     const aucId = String(aRes.rows[0].id);
     auctionIds.push(aucId);
 
-    const overviewBefore = await request(app).get("/api/admin/overview").set("Cookie", admin.cookie);
     await finalizeExpiredAuctions();
     const overviewAfter = await request(app).get("/api/admin/overview").set("Cookie", admin.cookie);
-    // Não entra em métricas reais de entregas pendentes
-    expect(overviewAfter.body.pendingShipments).toBe(overviewBefore.body.pendingShipments);
+    expect(overviewAfter.status).toBe(200);
+    // Não entra em métricas reais de entregas pendentes: a entrega é manual (o painel conta só
+    // is_manual = FALSE). Confere a entrega desta disputa — outros testes mexem no total ao mesmo tempo.
+    const infShip = await pool.query(`SELECT is_manual FROM shipments WHERE auction_id = $1`, [aucId]);
+    expect(infShip.rowCount).toBe(1);
+    expect(Boolean(infShip.rows[0].is_manual)).toBe(true);
 
     // Estoque intacto (continua 2)
     const prodAfter = await pool.query(`SELECT stock FROM products WHERE id = $1`, [productId]);
@@ -277,9 +280,10 @@ describe("Blindagens financeiras contra prejuízo", () => {
     const paymentId = String(pRes.rows[0].id);
     await confirmPaymentPaid(paymentId, { manualByAdmin: admin.id }, { actorUserId: admin.id });
 
+    // Lances bônus entram na hora; os 3 pontos ficam retidos pelo prazo do MED (não entram no saldo).
     let refRow = (await pool.query(`SELECT bonus_tokens, rebuy_points FROM users WHERE id = $1`, [referrer.id])).rows[0];
     expect(Number(refRow.bonus_tokens)).toBe(10);
-    expect(Number(refRow.rebuy_points)).toBe(3);
+    expect(Number(refRow.rebuy_points)).toBe(0);
 
     // Estorno do pagamento -> revoga bônus + pontos e marca revoked_at
     await applyChargeStatus(paymentId, { status: "refunded", rawStatus: "refunded" });

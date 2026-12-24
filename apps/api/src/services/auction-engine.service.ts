@@ -679,6 +679,10 @@ async function finalizeAuction(
           [a.product_id]
         );
         stockLeft = stockRes.rowCount ? Number(stockRes.rows[0].stock) : 0;
+        if (stockRes.rowCount) {
+          // A entrega "segura" esta unidade: se o ganhador não pagar no prazo, ela volta ao estoque.
+          await client.query(`UPDATE shipments SET stock_reserved = TRUE WHERE auction_id = $1`, [auctionId]);
+        }
       }
 
       // Nova rodada com a mesma configuração:

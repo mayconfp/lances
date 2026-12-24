@@ -65,6 +65,7 @@ import {
   confirmPaymentPaid,
   dispatchRedemptionPayout,
   getPaymentById,
+  syncChargeFromProvider,
 } from "../services/payment.service.js";
 import {
   getPlatformSettings,
@@ -1238,6 +1239,35 @@ adminRouter.get("/payments", async (req, res) => {
 
 adminRouter.post("/payments/:id/confirm-manual", async (req, res) => {
   try {
+    // Cobrança de gateway real (Veno): nunca confia em comprovante. Pergunta à Veno e só credita
+    // se ela disser que o PIX foi pago, com o mesmo valor.
+    const row = await pool.query(`SELECT provider, external_id FROM payments WHERE id = $1`, [
+      String(req.params.id),
+    ]);
+    if (row.rowCount === 0) {
+      res.status(404).json({ error: "Pagamento não encontrado" });
+      return;
+    }
+    const adapter = gatewayRegistry.getByName(String(row.rows[0].provider));
+    if (adapter?.confirmsViaStatusQuery) {
+      if (!row.rows[0].external_id) {
+        res.status(409).json({ error: "Esta cobrança não chegou a ser criada no gateway. Nada foi creditado." });
+        return;
+      }
+      const synced = await syncChargeFromProvider(adapter, String(row.rows[0].external_id), undefined, {
+        actorUserId: req.user!.id,
+        requestId: req.requestId,
+      });
+      if (!synced || synced.status !== "paid") {
+        res.status(409).json({
+          error: `O gateway não confirma este PIX como pago (situação: ${synced?.status ?? "desconhecida"}). Nada foi creditado.`,
+          payment: synced,
+        });
+        return;
+      }
+      res.json({ payment: synced });
+      return;
+    }
     const payment = await confirmPaymentPaid(
       String(req.params.id),
       { manualByAdmin: req.user!.id, confirmedAt: new Date().toISOString() },

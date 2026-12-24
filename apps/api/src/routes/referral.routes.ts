@@ -647,10 +647,11 @@ referralRouter.post("/affiliate/team", async (req, res) => {
                               revshare_bps, parent_affiliate_id, active)
        VALUES ($1, $2, 0, 0, 'none', 0, $3, TRUE)
        ON CONFLICT (user_id) DO UPDATE SET
-         code = EXCLUDED.code,
-         active = TRUE
+         code = EXCLUDED.code
        WHERE affiliates.parent_affiliate_id = EXCLUDED.parent_affiliate_id
          AND affiliates.is_manager = FALSE
+         -- Desativado pelo admin continua desativado: só o admin reativa.
+         AND affiliates.active = TRUE
        RETURNING id`,
       [targetUser.rows[0].id, d.code.toLowerCase(), manager.id]
     );
@@ -662,8 +663,14 @@ referralRouter.post("/affiliate/team", async (req, res) => {
     throw err;
   }
   if (!upsert.rowCount) {
+    const inactive = await pool.query(
+      `SELECT 1 FROM affiliates WHERE user_id = $1 AND parent_affiliate_id = $2 AND active = FALSE`,
+      [targetUser.rows[0].id, manager.id]
+    );
     res.status(409).json({
-      error: "Este usuário já é afiliado de outra equipe ou parceiro direto da plataforma.",
+      error: inactive.rowCount
+        ? "Este subafiliado foi desativado pela administração. Só o admin pode reativar."
+        : "Este usuário já é afiliado de outra equipe ou parceiro direto da plataforma.",
     });
     return;
   }

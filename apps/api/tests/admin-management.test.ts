@@ -316,6 +316,13 @@ describe("Painel admin: listas paginadas, ficha do usuário e exclusões", () =>
       const winner = await createUser();
       const prod = await createProduct();
       const auction = await createAuction(prod, "finished", winner.id); // price_cents = 500
+      // O encerramento real sempre cria a entrega "aguardando pagamento" do ganhador.
+      await pool.query(
+        `INSERT INTO shipments (auction_id, source, product_id, user_id, status)
+         VALUES ($1, 'auction_win', $2, $3, 'awaiting_payment')
+         ON CONFLICT (auction_id) DO NOTHING`,
+        [auction, prod, winner.id]
+      );
       const pay = await request(app).post(`/api/auctions/${auction}/pay`).set("Cookie", winner.cookie);
       expect(pay.status).toBe(201);
       expect(pay.body.payment.amountCents).toBe(500 + 10000);

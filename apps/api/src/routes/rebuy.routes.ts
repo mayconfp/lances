@@ -186,11 +186,19 @@ rebuyRouter.post("/store/:id", requireAuth, async (req, res) => {
         : Math.round(Number(p.retail_price_cents) / 10);
 
     const userRes = await client.query(
-      `SELECT rebuy_points, paid_tokens, bonus_tokens, courtesy_tokens
+      `SELECT rebuy_points, paid_tokens, bonus_tokens, courtesy_tokens, is_influencer, allow_real_prize
        FROM users WHERE id = $1 FOR UPDATE`,
       [req.user!.id]
     );
     const u = userRes.rows[0];
+    // Pontos de influenciador são dados pelo admin para gravação: não viram produto físico,
+    // a menos que o admin tenha liberado prêmio real para a conta.
+    if (u.is_influencer && !u.allow_real_prize) {
+      return {
+        status: 403,
+        body: { error: "Esta conta não pode resgatar produtos na Loja de recompra. Fale com a administração." },
+      };
+    }
     if (Number(u.rebuy_points) < cost) {
       return {
         status: 400,

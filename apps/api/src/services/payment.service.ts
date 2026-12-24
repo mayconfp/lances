@@ -246,10 +246,30 @@ export async function createPackagePixPayment(
   return requirePaymentDto(paymentId);
 }
 
+/**
+ * PIX do arremate. Serializado por disputa (trava no banco): dois cliques ou duas abas
+ * nunca geram dois PIX válidos para o mesmo arremate.
+ */
 export async function createAuctionWinPixPayment(
   userId: string,
   auctionId: string,
   choice: "product" | "cash" = "product"
+): Promise<PaymentDto> {
+  const lockKey = `auction_win:${auctionId}`;
+  const lockClient = await pool.connect();
+  try {
+    await lockClient.query(`SELECT pg_advisory_lock(hashtext($1))`, [lockKey]);
+    return await createAuctionWinPixPaymentLocked(userId, auctionId, choice);
+  } finally {
+    await lockClient.query(`SELECT pg_advisory_unlock(hashtext($1))`, [lockKey]).catch(() => {});
+    lockClient.release();
+  }
+}
+
+async function createAuctionWinPixPaymentLocked(
+  userId: string,
+  auctionId: string,
+  choice: "product" | "cash"
 ): Promise<PaymentDto> {
   const auctionRes = await pool.query(
     `SELECT a.*, p.name AS product_name
@@ -298,6 +318,27 @@ export async function createAuctionWinPixPayment(
     if (dto) return dto;
   }
 
+  // Só gera PIX novo para arremate que ainda aguarda pagamento e dentro do prazo do painel.
+  const shipRes = await pool.query(
+    `SELECT status FROM shipments WHERE auction_id = $1 AND user_id = $2`,
+    [auctionId, userId]
+  );
+  if (shipRes.rows[0]?.status !== "awaiting_payment") {
+    throw new PaymentError(409, "Este arremate não está mais aguardando pagamento.");
+  }
+  const settingsNow = await getPlatformSettings();
+  const payHours = Math.max(1, Number(settingsNow.winner_payment_hours || 48));
+  const finishedAtMs = auction.finished_at ? new Date(auction.finished_at).getTime() : Date.now();
+  const remainingSec = Math.floor((finishedAtMs + payHours * 3600_000 - Date.now()) / 1000);
+  if (remainingSec <= 0) {
+    throw new PaymentError(
+      409,
+      `O prazo de ${payHours} horas para pagar este arremate terminou.`
+    );
+  }
+  // O PIX vence junto com o prazo do arremate (mínimo de 10 min para dar tempo de pagar).
+  const pixExpiresInSeconds = Math.max(600, Math.min(48 * 60 * 60, remainingSec));
+
   const paymentId = crypto.randomUUID();
   // Arremate + taxa fixa de entrega (Config do admin). Mínimo de R$ 3,00 exigido pela Veno.
   const shippingFeeCents = Math.max(0, Number((await getPlatformSettings()).shipping_fee_cents) || 0);
@@ -317,7 +358,7 @@ export async function createAuctionWinPixPayment(
       description: shippingFeeCents > 0
         ? `Arremate + taxa: ${auction.product_name}`
         : `Arremate: ${auction.product_name}`,
-      expiresInSeconds: 48 * 60 * 60,
+      expiresInSeconds: pixExpiresInSeconds,
       customer: {
         id: String(user.id),
         name: String(user.name),
@@ -472,38 +513,37 @@ async function creditPurchaseCommissionInTx(client: pg.PoolClient, pay: Record<s
     if (bonusTokens === 0 && rebuyPoints === 0) return;
 
     const packageName = String(pkg.name || "");
+    // Lances bônus entram na hora (não viram dinheiro nem produto sem alguém pagar).
+    // Pontos de recompra podem virar produto na Loja de recompra: ficam retidos pelo prazo
+    // do MED da recarga do amigo e são liberados por releaseReferralRewardPoints().
     const grantRes = await client.query(
       `INSERT INTO referral_reward_grants (
          beneficiary_user_id, referred_user_id, payment_id, package_id,
-         package_name, bonus_tokens, rebuy_points
+         package_name, bonus_tokens, rebuy_points, points_status, points_release_at
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       VALUES ($1, $2, $3, $4, $5, $6, $7,
+               CASE WHEN $7 > 0 THEN 'holding' ELSE 'released' END,
+               CASE WHEN $7 > 0 THEN NOW() + make_interval(days => $8) ELSE NULL END)
        ON CONFLICT (referred_user_id) DO NOTHING
        RETURNING id`,
-      [benId, pay.user_id, paymentId, pay.package_id, packageName, bonusTokens, rebuyPoints]
+      [
+        benId,
+        pay.user_id,
+        paymentId,
+        pay.package_id,
+        packageName,
+        bonusTokens,
+        rebuyPoints,
+        Math.max(0, Number(settings.commission_hold_days) || 0),
+      ]
     );
     if (!grantRes.rowCount) return;
 
-    const uUpd = await client.query(
-      `UPDATE users
-       SET bonus_tokens = bonus_tokens + $1,
-           rebuy_points = rebuy_points + $2
-       WHERE id = $3
-       RETURNING rebuy_points`,
-      [bonusTokens, rebuyPoints, benId]
-    );
-    if (rebuyPoints > 0) {
-      await client.query(
-        `INSERT INTO rebuy_ledger (user_id, kind, points_delta, balance_after, reference_id, description)
-         VALUES ($1, 'rebuy_credit', $2, $3, $4, $5)`,
-        [
-          benId,
-          rebuyPoints,
-          Number(uUpd.rows[0]?.rebuy_points || 0),
-          paymentId,
-          `Bônus de indicação (1ª recarga de amigo — ${packageName})`,
-        ]
-      );
+    if (bonusTokens > 0) {
+      await client.query(`UPDATE users SET bonus_tokens = bonus_tokens + $1 WHERE id = $2`, [
+        bonusTokens,
+        benId,
+      ]);
     }
 
     await writeAuditLog(
@@ -672,7 +712,7 @@ async function reversePaymentInTx(
 
   // Revoga prêmio do "Indique e ganhe" (lances bônus + pontos) se a 1ª recarga do amigo foi estornada/contestada.
   const grantRes = await client.query(
-    `SELECT id, beneficiary_user_id, referred_user_id, package_name, bonus_tokens, rebuy_points
+    `SELECT id, beneficiary_user_id, referred_user_id, package_name, bonus_tokens, rebuy_points, points_status
      FROM referral_reward_grants
      WHERE payment_id = $1 AND revoked_at IS NULL
      FOR UPDATE`,
@@ -689,9 +729,11 @@ async function reversePaymentInTx(
     const bonusRevoke = ben
       ? Math.min(Number(grant.bonus_tokens || 0), Number(ben.bonus_tokens || 0))
       : 0;
-    const rebuyRevoke = ben
-      ? Math.min(Number(grant.rebuy_points || 0), Number(ben.rebuy_points || 0))
-      : 0;
+    // Pontos ainda retidos nunca entraram no saldo: só cancela a liberação.
+    const rebuyRevoke =
+      ben && grant.points_status !== "holding"
+        ? Math.min(Number(grant.rebuy_points || 0), Number(ben.rebuy_points || 0))
+        : 0;
 
     if (ben && (bonusRevoke > 0 || rebuyRevoke > 0)) {
       const upd = await client.query(
@@ -718,7 +760,7 @@ async function reversePaymentInTx(
     }
 
     await client.query(
-      `UPDATE referral_reward_grants SET revoked_at = NOW() WHERE id = $1`,
+      `UPDATE referral_reward_grants SET revoked_at = NOW(), points_status = 'revoked' WHERE id = $1`,
       [grant.id]
     );
     await writeAuditLog(
@@ -748,10 +790,15 @@ async function reversePaymentInTx(
   }
 
   if (pay.kind === "auction_win" && pay.auction_id) {
+    // Só volta a "aguardando pagamento" se não houver outro PIX do mesmo arremate ainda pago.
     await client.query(
       `UPDATE shipments SET status = 'awaiting_payment', updated_at = NOW()
-       WHERE auction_id = $1 AND status IN ('awaiting_address', 'preparing', 'cash_pending')`,
-      [pay.auction_id]
+       WHERE auction_id = $1 AND status IN ('awaiting_address', 'preparing', 'cash_pending')
+         AND NOT EXISTS (
+           SELECT 1 FROM payments op
+           WHERE op.auction_id = $1 AND op.kind = 'auction_win' AND op.status = 'paid' AND op.id <> $2
+         )`,
+      [pay.auction_id, pay.id]
     );
   }
 
@@ -1227,4 +1274,116 @@ export async function applyPayoutStatus(
     [provider, externalId]
   );
   return known.rowCount ? "redemption" : "not_found";
+}
+
+/**
+ * Libera os pontos do Indique e Ganhe cujo prazo de MED terminou. Só libera se a recarga do
+ * amigo segue paga; contestada espera; estornada cancela.
+ */
+export async function releaseReferralRewardPoints(limit = 50): Promise<number> {
+  return withTransaction(async (client) => {
+    const due = await client.query(
+      `SELECT g.id, g.beneficiary_user_id, g.rebuy_points, g.package_name, g.payment_id,
+              p.status AS pay_status
+       FROM referral_reward_grants g
+       JOIN payments p ON p.id = g.payment_id
+       WHERE g.points_status = 'holding'
+         AND g.revoked_at IS NULL
+         AND g.points_release_at <= NOW()
+       ORDER BY g.points_release_at
+       LIMIT $1
+       FOR UPDATE OF g SKIP LOCKED`,
+      [limit]
+    );
+    let released = 0;
+    for (const g of due.rows) {
+      const payStatus = String(g.pay_status);
+      if (payStatus === "contested") continue;
+      if (payStatus !== "paid") {
+        await client.query(
+          `UPDATE referral_reward_grants SET points_status = 'revoked', revoked_at = COALESCE(revoked_at, NOW())
+           WHERE id = $1`,
+          [g.id]
+        );
+        continue;
+      }
+      const points = Math.max(0, Number(g.rebuy_points || 0));
+      const upd = await client.query(
+        `UPDATE users SET rebuy_points = rebuy_points + $1 WHERE id = $2 RETURNING rebuy_points`,
+        [points, g.beneficiary_user_id]
+      );
+      if (points > 0 && upd.rowCount) {
+        await client.query(
+          `INSERT INTO rebuy_ledger (user_id, kind, points_delta, balance_after, reference_id, description)
+           VALUES ($1, 'rebuy_credit', $2, $3, $4, $5)`,
+          [
+            g.beneficiary_user_id,
+            points,
+            Number(upd.rows[0].rebuy_points || 0),
+            g.payment_id,
+            `Bônus de indicação (1ª recarga de amigo — ${String(g.package_name || "")})`,
+          ]
+        );
+      }
+      await client.query(`UPDATE referral_reward_grants SET points_status = 'released' WHERE id = $1`, [g.id]);
+      released += 1;
+    }
+    return released;
+  });
+}
+
+/**
+ * Arremate não pago no prazo do painel (winner_payment_hours): a entrega é cancelada e, se o
+ * estoque tinha sido baixado por ela, a unidade volta. Nunca mexe em arremate com PIX pago,
+ * contestado ou ainda válido.
+ */
+export async function expireUnpaidAuctionWins(limit = 50): Promise<number> {
+  const settings = await getPlatformSettings();
+  const hours = Math.max(1, Number(settings.winner_payment_hours || 48));
+  return withTransaction(async (client) => {
+    const due = await client.query(
+      `SELECT s.id, s.auction_id, s.product_id, s.user_id, s.stock_reserved
+       FROM shipments s
+       JOIN auctions a ON a.id = s.auction_id
+       WHERE s.source = 'auction_win'
+         AND s.status = 'awaiting_payment'
+         AND s.is_manual = FALSE
+         AND a.finished_at IS NOT NULL
+         AND a.finished_at + make_interval(hours => $1) < NOW()
+         AND NOT EXISTS (
+           SELECT 1 FROM payments p
+           WHERE p.auction_id = s.auction_id AND p.kind = 'auction_win'
+             AND (p.status IN ('paid', 'contested') OR (p.status = 'pending' AND p.expires_at > NOW()))
+         )
+       ORDER BY a.finished_at
+       LIMIT $2
+       FOR UPDATE OF s SKIP LOCKED`,
+      [hours, limit]
+    );
+    for (const s of due.rows) {
+      await client.query(
+        `UPDATE shipments SET status = 'canceled', stock_reserved = FALSE, updated_at = NOW() WHERE id = $1`,
+        [s.id]
+      );
+      if (s.stock_reserved && s.product_id) {
+        await client.query(`UPDATE products SET stock = stock + 1 WHERE id = $1`, [s.product_id]);
+      }
+      await writeAuditLog(
+        {
+          actorUserId: null,
+          action: "shipment.expired_unpaid",
+          targetType: "shipment",
+          targetId: String(s.id),
+          metadata: {
+            auctionId: String(s.auction_id),
+            userId: String(s.user_id),
+            hours,
+            stockReturned: Boolean(s.stock_reserved),
+          },
+        },
+        client
+      );
+    }
+    return due.rowCount || 0;
+  });
 }

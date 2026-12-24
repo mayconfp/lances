@@ -6,7 +6,7 @@ import { config } from "../src/config.js";
 import { createDefaultContainer } from "../src/core/container.js";
 import { pool } from "../src/db/pool.js";
 import { createSession, hashPassword } from "../src/services/auth.service.js";
-import { confirmPaymentPaid } from "../src/services/payment.service.js";
+import { confirmPaymentPaid, releaseReferralRewardPoints } from "../src/services/payment.service.js";
 
 function testCpf(): string {
   const n = Array.from({ length: 9 }, () => Math.floor(Math.random() * 10));
@@ -28,6 +28,16 @@ describe("Afiliados (Indique e Ganhe): lances e pontos configuráveis por plano 
   const tag = crypto.randomBytes(4).toString("hex");
   const userIds: string[] = [];
   const packageIds: string[] = [];
+
+  /** Simula o fim do prazo de retenção dos pontos e roda a liberação. */
+  async function releaseNow(beneficiaryId: string) {
+    await pool.query(
+      `UPDATE referral_reward_grants SET points_release_at = NOW() - INTERVAL '1 second'
+       WHERE beneficiary_user_id = $1 AND points_status = 'holding'`,
+      [beneficiaryId]
+    );
+    await releaseReferralRewardPoints();
+  }
 
   async function createUser(role: "user" | "admin" = "user", name = "Teste") {
     const s = crypto.randomBytes(5).toString("hex");
@@ -149,10 +159,23 @@ describe("Afiliados (Indique e Ganhe): lances e pontos configuráveis por plano 
       { actorUserId: admin.id, requestId: "t-a1" }
     );
 
+    // Lances bônus entram na hora; os pontos ficam retidos pelo prazo do MED.
     let refRow = (
       await pool.query(`SELECT bonus_tokens, rebuy_points FROM users WHERE id = $1`, [referrer.id])
     ).rows[0];
     expect(Number(refRow.bonus_tokens)).toBe(10);
+    expect(Number(refRow.rebuy_points)).toBe(0);
+    const held = await pool.query(
+      `SELECT points_status, points_release_at > NOW() + INTERVAL '6 days' AS far FROM referral_reward_grants WHERE referred_user_id = $1`,
+      [friendA.id]
+    );
+    expect(held.rows[0].points_status).toBe("holding");
+    expect(held.rows[0].far).toBe(true);
+    // Prazo vencido: a rotina libera os pontos
+    await releaseNow(referrer.id);
+    refRow = (
+      await pool.query(`SELECT bonus_tokens, rebuy_points FROM users WHERE id = $1`, [referrer.id])
+    ).rows[0];
     expect(Number(refRow.rebuy_points)).toBe(3);
 
     const commA1 = await pool.query(
@@ -192,6 +215,7 @@ describe("Afiliados (Indique e Ganhe): lances e pontos configuráveis por plano 
       { manualByAdmin: admin.id, confirmedAt: new Date().toISOString() },
       { actorUserId: admin.id, requestId: "t-b1" }
     );
+    await releaseNow(referrer.id);
 
     refRow = (
       await pool.query(`SELECT bonus_tokens, rebuy_points FROM users WHERE id = $1`, [referrer.id])
