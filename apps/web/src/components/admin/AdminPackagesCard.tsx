@@ -4,6 +4,7 @@ import { formatBrlFromCents, type AdminPackageDto } from "@lances/shared";
 import { Loader2, Pencil, Plus, Sparkles, Trash2, X } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { apiFetch } from "@/lib/api";
+import { InfoTip } from "./InfoTip";
 
 interface PackageFormDraft {
   name: string;
@@ -303,7 +304,7 @@ export function AdminPackagesCard({
           onClick={closeModal}
         >
           <div
-            className="card w-full max-w-md p-6 space-y-4 shadow-lift"
+            className="card w-full max-w-md p-6 space-y-4 shadow-lift max-h-[92vh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-3">
@@ -312,7 +313,7 @@ export function AdminPackagesCard({
                   {editing ? `Editar pacote · ${editing.name}` : "Novo pacote de lances"}
                 </h4>
                 <p className="text-xs text-muted">
-                  Configure nome, preço em PIX, lances pagos, bônus e destaque na loja.
+                  Toque no <span className="font-bold">ⓘ</span> de cada campo para ver o que ele faz e um exemplo.
                 </p>
               </div>
               <button
@@ -327,7 +328,13 @@ export function AdminPackagesCard({
 
             <form onSubmit={handleSubmit} className="space-y-3.5">
               <div>
-                <label className="text-xs font-bold text-ink">Nome do pacote</label>
+                <label className="text-xs font-bold text-ink inline-flex items-center gap-1">
+                  Nome do pacote
+                  <InfoTip title="Nome do pacote">
+                    <p>É só o nome que o cliente vê na página de fichas.</p>
+                    <p><b>Exemplo:</b> &ldquo;Básico&rdquo;, &ldquo;Popular&rdquo;, &ldquo;VIP&rdquo;.</p>
+                  </InfoTip>
+                </label>
                 <input
                   type="text"
                   required
@@ -341,7 +348,14 @@ export function AdminPackagesCard({
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="text-xs font-bold text-ink">Preço (R$)</label>
+                  <label className="text-xs font-bold text-ink inline-flex items-center gap-1">
+                    Preço (R$)
+                    <InfoTip title="Preço (R$)">
+                      <p>Quanto o cliente paga no PIX por este pacote.</p>
+                      <p>Mínimo <b>R$ 3,00</b> (limite da Veno).</p>
+                      <p><b>Exemplo:</b> 20,00</p>
+                    </InfoTip>
+                  </label>
                   <input
                     type="text"
                     required
@@ -353,7 +367,15 @@ export function AdminPackagesCard({
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-bold text-ink">Lances pagos</label>
+                  <label className="text-xs font-bold text-ink inline-flex items-center gap-1">
+                    Lances pagos
+                    <InfoTip title="Lances pagos">
+                      <p>Os lances que o cliente está comprando com o dinheiro.</p>
+                      <p><b>Regra:</b> cada lance pago vale até R$ 1,00. Então não pode passar do preço: no pacote de R$ 20, no máximo 20.</p>
+                      <p>Só lance pago conta para a <b>meta</b> do leilão e gera <b>pontos de recompra</b> (1 ponto a cada 10 lances quando a rodada termina sem bater a meta).</p>
+                      <p><b>Exemplo justo:</b> R$ 20 → 20 lances pagos (R$ 1,00 cada).</p>
+                    </InfoTip>
+                  </label>
                   <input
                     type="number"
                     required
@@ -365,7 +387,15 @@ export function AdminPackagesCard({
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-bold text-ink">Lances bônus</label>
+                  <label className="text-xs font-bold text-ink inline-flex items-center gap-1">
+                    Lances bônus
+                    <InfoTip title="Lances bônus">
+                      <p>Lances de presente que vão junto com o pacote. O cliente usa igual aos pagos.</p>
+                      <p>Não contam para a meta do leilão e não geram pontos, então são um &ldquo;agrado&rdquo; para o pacote vender mais.</p>
+                      <p><b>Exemplo:</b> R$ 50 → 50 pagos + 10 bônus = 60 lances.</p>
+                      <p>Use 0 para não dar presente.</p>
+                    </InfoTip>
+                  </label>
                   <input
                     type="number"
                     required
@@ -380,8 +410,14 @@ export function AdminPackagesCard({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                 <div>
-                  <label className="text-xs font-bold text-ink">
+                  <label className="text-xs font-bold text-ink inline-flex items-center gap-1">
                     Indique e ganhe: lances bônus (1ª rec.)
+                    <InfoTip title="Indique e ganhe: lances bônus">
+                      <p>Prêmio para <b>quem indicou</b>, não para quem comprou.</p>
+                      <p>Quando o amigo indicado faz a <b>primeira recarga</b> escolhendo este pacote, quem indicou ganha esses lances bônus. Vale <b>uma vez por amigo</b>.</p>
+                      <p>Influenciadores parceiros não usam este campo (eles têm comissão própria).</p>
+                      <p><b>Exemplo:</b> pacote de R$ 20 → 5 lances para quem indicou.</p>
+                    </InfoTip>
                   </label>
                   <input
                     type="number"
@@ -393,8 +429,13 @@ export function AdminPackagesCard({
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-bold text-ink">
+                  <label className="text-xs font-bold text-ink inline-flex items-center gap-1">
                     Indique e ganhe: pontos (1ª rec.)
+                    <InfoTip title="Indique e ganhe: pontos">
+                      <p>Mesma regra do campo ao lado, mas quem indicou ganha <b>pontos de recompra</b> em vez de lances.</p>
+                      <p>Pontos são usados na Loja de recompra: trocar por lances ou comprar produtos (um produto de R$ 1.000 custa 10.000 pontos, se você não definir outro valor).</p>
+                      <p><b>Exemplo:</b> pacotes pequenos 0, médios 3 a 5, grandes 6 ou mais.</p>
+                    </InfoTip>
                   </label>
                   <input
                     type="number"
@@ -415,6 +456,10 @@ export function AdminPackagesCard({
                   className="accent-royal"
                 />
                 Destacar na loja com o selo &ldquo;Mais escolhido&rdquo;
+                <InfoTip title="Selo “Mais escolhido”">
+                  <p>Coloca um selo e uma borda de destaque neste pacote na página de fichas.</p>
+                  <p>Marque em <b>um só pacote</b>: o que você mais quer vender.</p>
+                </InfoTip>
               </label>
 
               <div className="rounded-xl bg-ice border border-line p-3 text-xs space-y-1">
@@ -432,6 +477,17 @@ export function AdminPackagesCard({
                 <p className={previewBonus > 0 ? "font-bold text-success" : "text-muted"}>
                   {previewBonus > 0 ? `+${previewBonus} lances extras` : "sem lances extras"}
                 </p>
+                {previewPaid > 0 && previewPriceCents > 0 && (
+                  <p
+                    className={
+                      previewPaid * 100 > previewPriceCents ? "font-bold text-danger" : "text-muted"
+                    }
+                  >
+                    {previewPaid * 100 > previewPriceCents
+                      ? `Lances pagos acima do permitido: no máximo ${Math.floor(previewPriceCents / 100)} para esse preço.`
+                      : `Cada lance sai a ${formatBrlFromCents(Math.round(previewPriceCents / (previewPaid + previewBonus)))} para o cliente${previewBonus > 0 ? " (contando o bônus)" : ""}.`}
+                  </p>
+                )}
                 <p className="text-ink font-semibold">
                   {previewPaid} pagos + {previewBonus} bônus ={" "}
                   <strong className="text-royal font-mono">{previewPaid + previewBonus} lances</strong>
