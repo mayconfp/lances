@@ -353,7 +353,7 @@ export function AdminPackagesCard({
                     <InfoTip title="Preço (R$)">
                       <p>Quanto o cliente paga no PIX por este pacote.</p>
                       <p>Mínimo <b>R$ 3,00</b> (limite da Veno).</p>
-                      <p><b>Exemplo:</b> 20,00</p>
+                      <p><b>Exemplo:</b> a Ana quer gastar pouco para conhecer o site. Ela escolhe o pacote de <b>20,00</b> e paga R$ 20 no PIX.</p>
                     </InfoTip>
                   </label>
                   <input
@@ -373,7 +373,9 @@ export function AdminPackagesCard({
                       <p>Os lances que o cliente está comprando com o dinheiro.</p>
                       <p><b>Regra:</b> cada lance pago vale até R$ 1,00. Então não pode passar do preço: no pacote de R$ 20, no máximo 20.</p>
                       <p>Só lance pago conta para a <b>meta</b> do leilão e gera <b>pontos de recompra</b> (1 ponto a cada 10 lances quando a rodada termina sem bater a meta).</p>
-                      <p><b>Exemplo justo:</b> R$ 20 → 20 lances pagos (R$ 1,00 cada).</p>
+                      <p><b>Exemplo:</b> o Bruno paga R$ 20 no pacote Básico. Coloque <b>20</b> aqui: ele recebe 20 lances, R$ 1,00 cada.</p>
+                      <p><b>Dica:</b> na dúvida, use o mesmo número do preço.</p>
+                      <p><b>Não faça:</b> 1 pago + 10 bônus por R$ 20. O cliente pagou pelos 11, então não são presente. E os bônus não andam a meta do leilão.</p>
                     </InfoTip>
                   </label>
                   <input
@@ -392,8 +394,8 @@ export function AdminPackagesCard({
                     <InfoTip title="Lances bônus">
                       <p>Lances de presente que vão junto com o pacote. O cliente usa igual aos pagos.</p>
                       <p>Não contam para a meta do leilão e não geram pontos, então são um &ldquo;agrado&rdquo; para o pacote vender mais.</p>
-                      <p><b>Exemplo:</b> R$ 50 → 50 pagos + 10 bônus = 60 lances.</p>
-                      <p>Use 0 para não dar presente.</p>
+                      <p><b>Exemplo:</b> a Carla compra o Popular de R$ 50. Ela leva <b>50 pagos</b> (o que pagou) + <b>10 bônus</b> (presente) = 60 lances.</p>
+                      <p>Pacote pequeno normalmente fica com 0. Quanto maior o pacote, mais bônus, para valer a pena subir de pacote.</p>
                     </InfoTip>
                   </label>
                   <input
@@ -416,7 +418,9 @@ export function AdminPackagesCard({
                       <p>Prêmio para <b>quem indicou</b>, não para quem comprou.</p>
                       <p>Quando o amigo indicado faz a <b>primeira recarga</b> escolhendo este pacote, quem indicou ganha esses lances bônus. Vale <b>uma vez por amigo</b>.</p>
                       <p>Influenciadores parceiros não usam este campo (eles têm comissão própria).</p>
-                      <p><b>Exemplo:</b> pacote de R$ 20 → 5 lances para quem indicou.</p>
+                      <p><b>Exemplo:</b> a Maria manda o link dela para o João. O João se cadastra e compra o Básico pela 1ª vez. Com <b>5</b> aqui, a <b>Maria</b> ganha 5 lances. O João não ganha nada deste campo, só os lances do pacote dele.</p>
+                      <p>Se o João comprar de novo depois, a Maria não ganha outra vez.</p>
+                      <p>A Maria só consegue usar esses lances depois de ter feito pelo menos 1 recarga via PIX.</p>
                     </InfoTip>
                   </label>
                   <input
@@ -434,7 +438,9 @@ export function AdminPackagesCard({
                     <InfoTip title="Indique e ganhe: pontos">
                       <p>Mesma regra do campo ao lado, mas quem indicou ganha <b>pontos de recompra</b> em vez de lances.</p>
                       <p>Pontos são usados na Loja de recompra: trocar por lances ou comprar produtos (um produto de R$ 1.000 custa 10.000 pontos, se você não definir outro valor).</p>
-                      <p><b>Exemplo:</b> pacotes pequenos 0, médios 3 a 5, grandes 6 ou mais.</p>
+                      <p><b>Exemplo:</b> a Maria indicou o Pedro, que comprou o VIP pela 1ª vez. Com <b>5</b> aqui, a Maria ganha 5 pontos, que ela junta para trocar depois na Loja de recompra.</p>
+                      <p><b>Diferença:</b> lances são usados na hora para dar lance. Pontos são juntados e trocados depois.</p>
+                      <p><b>Sugestão:</b> pacotes pequenos 0, médios 3 a 5, grandes 6 ou mais. Use 0 para não dar pontos.</p>
                     </InfoTip>
                   </label>
                   <input
