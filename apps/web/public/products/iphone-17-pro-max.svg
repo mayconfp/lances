@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" fill="none">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="50%" r="60%"><stop offset="0%" stop-color="#ebf3ff"/><stop offset="100%" stop-color="#f2f5fa"/></radialGradient>
+    <linearGradient id="ti" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#334155"/><stop offset="50%" stop-color="#0f172a"/><stop offset="100%" stop-color="#475569"/></linearGradient>
+    <linearGradient id="scr" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#0066ff"/><stop offset="55%" stop-color="#06132e"/><stop offset="100%" stop-color="#00d4ff"/></linearGradient>
+  </defs>
+  <rect width="400" height="300" rx="24" fill="url(#bg)"/>
+  <ellipse cx="200" cy="256" rx="95" ry="14" fill="#10213d" opacity="0.14"/>
+  <!-- Back phone -->
+  <rect x="132" y="38" width="118" height="218" rx="24" fill="url(#ti)" stroke="#64748b" stroke-width="2.5"/>
+  <rect x="142" y="48" width="54" height="58" rx="14" fill="#1e293b" stroke="#475569" stroke-width="1.5"/>
+  <circle cx="158" cy="64" r="10" fill="#06132e" stroke="#94a3b8" stroke-width="2"/>
+  <circle cx="158" cy="64" r="4.5" fill="#0066ff"/>
+  <circle cx="158" cy="90" r="10" fill="#06132e" stroke="#94a3b8" stroke-width="2"/>
+  <circle cx="158" cy="90" r="4.5" fill="#00d4ff"/>
+  <circle cx="182" cy="77" r="10" fill="#06132e" stroke="#94a3b8" stroke-width="2"/>
+  <circle cx="182" cy="77" r="4.5" fill="#38bdf8"/>
+  <!-- Front phone -->
+  <rect x="176" y="44" width="116" height="216" rx="24" fill="#06132e" stroke="#94a3b8" stroke-width="2.5"/>
+  <rect x="183" y="51" width="102" height="202" rx="19" fill="url(#scr)"/>
+  <rect x="215" y="58" width="38" height="10" rx="5" fill="#06132e"/>
+  <text x="234" y="138" text-anchor="middle" fill="#ffffff" font-family="system-ui, sans-serif" font-weight="800" font-size="14">PRO MAX</text>
+  <text x="234" y="156" text-anchor="middle" fill="#00d4ff" font-family="system-ui, sans-serif" font-weight="700" font-size="10">TITANIUM · 256GB</text>
+</svg>

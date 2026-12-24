@@ -1,0 +1,19 @@
+# Dependencies
+node_modules/
+
+# Next.js build & caches
+.next/
+.next-*/
+out/
+build/
+coverage/
+*.tsbuildinfo
+.vercel/
+
+# Environment variables (NEVER commit secrets)
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log

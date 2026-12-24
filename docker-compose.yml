@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: lances-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: lances
+      POSTGRES_PASSWORD: lances_dev_password
+      POSTGRES_DB: lances
+    ports:
+      - "127.0.0.1:5435:5432"
+    volumes:
+      - lances_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lances -d lances"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
+volumes:
+  lances_pgdata:

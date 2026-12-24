@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" fill="none">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="50%" r="60%"><stop offset="0%" stop-color="#e6fbff"/><stop offset="100%" stop-color="#f2f5fa"/></radialGradient>
+    <linearGradient id="tv" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#06132e"/><stop offset="45%" stop-color="#0066ff"/><stop offset="100%" stop-color="#00d4ff"/></linearGradient>
+  </defs>
+  <rect width="400" height="300" rx="24" fill="url(#bg)"/>
+  <ellipse cx="200" cy="252" rx="120" ry="12" fill="#10213d" opacity="0.14"/>
+  <rect x="64" y="54" width="272" height="162" rx="12" fill="#0f172a" stroke="#334155" stroke-width="3"/>
+  <rect x="72" y="62" width="256" height="146" rx="8" fill="url(#tv)"/>
+  <circle cx="268" cy="116" r="56" fill="#ffffff" opacity="0.12"/>
+  <circle cx="132" cy="164" r="72" fill="#16a34a" opacity="0.18"/>
+  <text x="200" y="132" text-anchor="middle" fill="#ffffff" font-family="system-ui, sans-serif" font-weight="800" font-size="24">55&quot; QLED</text>
+  <text x="200" y="156" text-anchor="middle" fill="#e6fbff" font-family="system-ui, sans-serif" font-weight="700" font-size="12">4K UHD · HDR10+</text>
+  <path d="M168 216 L156 244 M232 216 L244 244" stroke="#1e293b" stroke-width="7" stroke-linecap="round"/>
+  <rect x="136" y="242" width="128" height="8" rx="4" fill="#0f172a"/>
+</svg>

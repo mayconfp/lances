@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" fill="none">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="50%" r="60%"><stop offset="0%" stop-color="#ebf3ff"/><stop offset="100%" stop-color="#f2f5fa"/></radialGradient>
+    <linearGradient id="scr" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#06132e"/><stop offset="50%" stop-color="#0066ff"/><stop offset="100%" stop-color="#16a34a"/></linearGradient>
+  </defs>
+  <rect width="400" height="300" rx="24" fill="url(#bg)"/>
+  <ellipse cx="200" cy="242" rx="135" ry="12" fill="#10213d" opacity="0.14"/>
+  <rect x="86" y="64" width="228" height="148" rx="14" fill="#0f172a" stroke="#64748b" stroke-width="2.5"/>
+  <rect x="94" y="72" width="212" height="132" rx="8" fill="url(#scr)"/>
+  <text x="200" y="132" text-anchor="middle" fill="#ffffff" font-family="system-ui, sans-serif" font-weight="800" font-size="20">MacBook Air</text>
+  <text x="200" y="156" text-anchor="middle" fill="#00d4ff" font-family="system-ui, sans-serif" font-weight="700" font-size="13">CHIP M4 · 13&quot;</text>
+  <path d="M52 214 L348 214 L334 232 C330 237, 324 239, 318 239 L82 239 C76 239, 70 237, 66 232 Z" fill="#cbd5e1" stroke="#94a3b8" stroke-width="2"/>
+  <rect x="172" y="214" width="56" height="6" rx="3" fill="#64748b"/>
+</svg>

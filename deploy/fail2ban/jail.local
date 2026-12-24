@@ -1,0 +1,32 @@
+# /etc/fail2ban/jail.local
+[DEFAULT]
+bantime  = 1h
+findtime = 10m
+maxretry = 5
+banaction = ufw
+# Nunca banir a própria máquina
+ignoreip = 127.0.0.1/8 ::1
+
+[sshd]
+enabled  = true
+port     = 2222
+maxretry = 3
+bantime  = 24h
+
+# Quem estoura o limite do Nginx várias vezes (429) fica bloqueado
+[nginx-limit-req]
+enabled  = true
+port     = http,https
+logpath  = /var/log/nginx/error.log
+maxretry = 10
+findtime = 2m
+bantime  = 2h
+
+# Varredura de caminhos (404/444 em massa)
+[nginx-botsearch]
+enabled  = true
+port     = http,https
+logpath  = /var/log/nginx/access.log
+maxretry = 20
+findtime = 1m
+bantime  = 6h

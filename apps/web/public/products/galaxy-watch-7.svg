@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" fill="none">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="50%" r="60%"><stop offset="0%" stop-color="#ecfdf3"/><stop offset="100%" stop-color="#f2f5fa"/></radialGradient>
+  </defs>
+  <rect width="400" height="300" rx="24" fill="url(#bg)"/>
+  <ellipse cx="200" cy="256" rx="70" ry="11" fill="#10213d" opacity="0.14"/>
+  <!-- Strap -->
+  <rect x="166" y="38" width="68" height="220" rx="20" fill="#334155"/>
+  <!-- Case -->
+  <circle cx="200" cy="148" r="64" fill="#0f172a" stroke="#94a3b8" stroke-width="5"/>
+  <circle cx="200" cy="148" r="54" fill="#06132e"/>
+  <circle cx="200" cy="148" r="44" fill="none" stroke="#0066ff" stroke-width="6" stroke-dasharray="200 80"/>
+  <text x="200" y="144" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, monospace" font-weight="800" font-size="22">10:08</text>
+  <text x="200" y="166" text-anchor="middle" fill="#16a34a" font-family="system-ui, sans-serif" font-weight="700" font-size="11">72 BPM · AI</text>
+</svg>

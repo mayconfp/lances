@@ -1,0 +1,108 @@
+import type pg from "pg";
+import {
+  clearAllTimerGuardState,
+  resetExpiredUnfundedAuctions,
+  runAuctionTimerGuardTick,
+} from "../services/auction-timer.service.js";
+import { cleanupStaleUploads } from "../services/media.service.js";
+import { fillLiveSlotsFromQueue } from "../services/auction-queue.service.js";
+import { settlePendingRevshare } from "../services/revshare.service.js";
+import { reconcileOpenCharges } from "../services/payment.service.js";
+
+/**
+ * Rotina periódica de higiene (padrão seatify-events _periodic_cleanup_task):
+ * - Expira cobranças PIX pendentes vencidas
+ * - Libera comissões de indicação/afiliados após os 7 dias de retenção (CDC)
+ * - Aplica novos limites mensais cuja quarentena de 7 dias já venceu
+ * - Remove sessões expiradas e registros de idempotência antigos (>7 dias)
+ */
+export async function runPeriodicCleanup(db: pg.Pool): Promise<void> {
+  await db.query(
+    `UPDATE payments
+     SET status = 'expired'
+     WHERE status = 'pending' AND expires_at < NOW()`
+  );
+
+  await db.query(
+    `UPDATE referral_commissions
+     SET status = 'available'
+     WHERE status = 'holding' AND releases_at <= NOW()`
+  );
+
+  await db.query(
+    `UPDATE users
+     SET monthly_limit_cents = pending_limit_cents,
+         pending_limit_cents = NULL,
+         pending_limit_effective_at = NULL
+     WHERE pending_limit_effective_at IS NOT NULL
+       AND pending_limit_effective_at <= NOW()`
+  );
+
+  await db.query(`DELETE FROM sessions WHERE expires_at < NOW()`);
+
+  await db.query(
+    `DELETE FROM idempotency_records WHERE created_at < NOW() - INTERVAL '7 days'`
+  );
+
+  // Revshare de afiliados: apura indicados que zeraram o saldo de lances.
+  await settlePendingRevshare().catch((err) => console.error("[revshare] tick error:", err));
+
+  // Uploads iniciados e nunca concluídos (24 h).
+  await cleanupStaleUploads().catch((err) => console.error("[media] cleanup error:", err));
+}
+
+export function startPeriodicCleanupTask(db: pg.Pool): () => void {
+  // Run once on startup, then every 60 seconds
+  runPeriodicCleanup(db).catch((err) =>
+    console.error("[cleanup] initial error:", err)
+  );
+  const timer = setInterval(() => {
+    runPeriodicCleanup(db).catch((err) =>
+      console.error("[cleanup] tick error:", err)
+    );
+  }, 60_000);
+
+  // Conciliação de cobranças reais em aberto (webhook perdido ou ambiente
+  // local sem URL pública): consulta o status no provedor a cada 20s.
+  let reconciling = false;
+  const reconcileTimer = setInterval(() => {
+    if (reconciling) return;
+    reconciling = true;
+    reconcileOpenCharges()
+      .catch((err) => console.error("[reconcile] tick error:", err))
+      .finally(() => {
+        reconciling = false;
+      });
+  }, 20_000);
+
+  let timerGuardRunning = false;
+  const timerGuardInterval = setInterval(() => {
+    if (timerGuardRunning) return;
+    timerGuardRunning = true;
+    Promise.all([runAuctionTimerGuardTick(), resetExpiredUnfundedAuctions()])
+      .catch((err) => console.error("[timer-guard] tick error:", err))
+      .finally(() => {
+        timerGuardRunning = false;
+      });
+  }, 1_000);
+
+  // Fila automática: coloca no ar a próxima disputa sempre que houver vaga.
+  let queueRunning = false;
+  const queueInterval = setInterval(() => {
+    if (queueRunning) return;
+    queueRunning = true;
+    fillLiveSlotsFromQueue()
+      .catch((err) => console.error("[queue] tick error:", err))
+      .finally(() => {
+        queueRunning = false;
+      });
+  }, 3_000);
+
+  return () => {
+    clearInterval(queueInterval);
+    clearInterval(timer);
+    clearInterval(reconcileTimer);
+    clearInterval(timerGuardInterval);
+    clearAllTimerGuardState();
+  };
+}

@@ -1,0 +1,211 @@
+import { Router } from "express";
+import { config } from "../config.js";
+import {
+  createRateLimitMiddleware,
+  type SlidingWindowRateLimiter,
+} from "../core/rate-limit.js";
+import {
+  type ParsedWebhookEvent,
+  type PaymentGatewayAdapter,
+  WebhookSignatureError,
+} from "../gateways/gateway.interface.js";
+import { gatewayRegistry } from "../gateways/gateway.registry.js";
+import { requireAuth } from "../middleware/auth.js";
+import {
+  PaymentError,
+  applyPayoutStatus,
+  confirmPaymentPaid,
+  createPackagePixPayment,
+  getPaymentById,
+  syncChargeFromProvider,
+} from "../services/payment.service.js";
+
+/** Processa o evento já autenticado. Nunca lança: o provedor já recebeu 200. */
+async function processWebhookEvent(
+  adapter: PaymentGatewayAdapter,
+  event: ParsedWebhookEvent
+): Promise<void> {
+  try {
+    if (event.kind === "ignored") {
+      console.warn(`[webhook:${adapter.name}] ignorado: ${event.reason}`);
+      return;
+    }
+
+    if (event.kind === "cashin") {
+      const result = await syncChargeFromProvider(
+        adapter,
+        event.externalId,
+        {
+          status: event.status,
+          rawStatus: event.rawStatus,
+          amountCents: event.amountCents,
+          feeCents: event.feeCents,
+          raw: event.rawPayload,
+        },
+        {
+          // Chave de registro = cobrança + status (o suporte reenvia com Event-Id novo).
+          webhookEventId: `cashin:${event.externalId}:${event.rawStatus}`,
+          eventType: `${adapter.name}.cashin.${event.rawStatus}`,
+        }
+      );
+      if (!result) {
+        console.warn(`[webhook:${adapter.name}] cobrança desconhecida: ${event.externalId}`);
+      }
+      return;
+    }
+
+    // Cash Out não tem rota de consulta: só a assinatura prova a origem.
+    if (!event.signatureVerified) {
+      console.warn(
+        `[webhook:${adapter.name}] cashout ${event.externalId} sem assinatura conferida (configure o segredo do webhook) — ignorado`
+      );
+      return;
+    }
+    const target = await applyPayoutStatus(adapter.name, event.externalId, event.status, event.feeCents);
+    if (target === "not_found") {
+      console.warn(`[webhook:${adapter.name}] saque desconhecido: ${event.externalId}`);
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error(`[webhook:${adapter.name}] erro ao processar evento:`, msg);
+  }
+}
+
+export function createPaymentRouter(limiter: SlidingWindowRateLimiter) {
+  const router = Router();
+
+  const createPixLimiter = createRateLimitMiddleware(limiter, {
+    bucket: "payments:create:user",
+    limit: 15,
+    windowMs: 60_000,
+    keyFn: (req) => `u:${req.user?.id || req.ip}`,
+  });
+
+  const webhookLimiter = createRateLimitMiddleware(limiter, {
+    bucket: "webhooks:ip",
+    limit: 600,
+    windowMs: 60_000,
+  });
+
+  router.post(
+    "/payments/packages/:id",
+    requireAuth,
+    createPixLimiter,
+    async (req, res) => {
+      try {
+        const payment = await createPackagePixPayment(
+          req.user!.id,
+          String(req.params.id)
+        );
+        res.status(201).json({ payment });
+      } catch (err) {
+        if (err instanceof PaymentError) {
+          res.status(err.statusCode).json({ error: err.message });
+          return;
+        }
+        throw err;
+      }
+    }
+  );
+
+  router.get("/payments/:id", requireAuth, async (req, res) => {
+    try {
+      const payment = await getPaymentById(
+        String(req.params.id),
+        req.user!.id,
+        req.user!.role === "admin"
+      );
+      if (!payment) {
+        res.status(404).json({ error: "Pagamento não encontrado" });
+        return;
+      }
+      res.json({ payment });
+    } catch (err) {
+      if (err instanceof PaymentError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      throw err;
+    }
+  });
+
+  router.post("/dev/payments/:id/pay", requireAuth, async (req, res) => {
+    if (!config.devPayments || config.isProduction) {
+      res.status(403).json({ error: "Simulação de pagamento desativada" });
+      return;
+    }
+
+    try {
+      const payment = await getPaymentById(
+        String(req.params.id),
+        req.user!.id,
+        req.user!.role === "admin"
+      );
+      if (!payment) {
+        res.status(404).json({ error: "Pagamento não encontrado" });
+        return;
+      }
+      if (!payment.simulated) {
+        res.status(403).json({ error: "Apenas cobranças mock podem ser simuladas" });
+        return;
+      }
+      const updated = await confirmPaymentPaid(
+        payment.id,
+        {
+          simulated: true,
+          confirmedBy: req.user!.id,
+          confirmedAt: new Date().toISOString(),
+        },
+        {
+          webhookEventId: `dev:${payment.id}:paid`,
+          eventType: "dev.payment.paid",
+          actorUserId: req.user!.id,
+          requestId: req.requestId,
+        }
+      );
+      res.json({ payment: updated });
+    } catch (err) {
+      if (err instanceof PaymentError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      throw err;
+    }
+  });
+
+  /**
+   * Webhook dos provedores. Regras (docs-gateway.md):
+   * - assinatura ausente/errada → 401 e nada é processado;
+   * - qualquer outro caso → 200 rápido (timeout do provedor é 10s), e o
+   *   processamento segue em segundo plano; erro nosso não vira 500.
+   */
+  router.post("/webhooks/payments/:provider", webhookLimiter, async (req, res) => {
+    const providerName = String(req.params.provider);
+    const adapter = gatewayRegistry.getByName(providerName);
+    if (!adapter) {
+      res.status(404).json({ error: "Provedor desconhecido" });
+      return;
+    }
+
+    let event: ParsedWebhookEvent;
+    try {
+      event = await adapter.verifyAndParseWebhook(req.headers, req.rawBody, req.body);
+    } catch (err) {
+      if (err instanceof WebhookSignatureError) {
+        console.warn(`[webhook:${providerName}] assinatura rejeitada (request ${req.requestId})`);
+        res.status(401).json({ error: "Assinatura inválida" });
+        return;
+      }
+      console.error(`[webhook:${providerName}] payload inválido:`, err);
+      res.status(200).json({ received: false });
+      return;
+    }
+
+    res.status(200).json({ received: true });
+    setImmediate(() => {
+      void processWebhookEvent(adapter, event);
+    });
+  });
+
+  return router;
+}

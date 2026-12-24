@@ -1,0 +1,19 @@
+# Dependencies
+node_modules/
+
+# Compiled output & caches
+dist/
+coverage/
+*.tsbuildinfo
+
+# Environment variables & secrets (NEVER commit to Gitea)
+.env
+.env.*
+!.env.example
+
+# Logs, certificates & temporary files
+*.log
+*.pem
+*.key
+tmp/
+uploads/

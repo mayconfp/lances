@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" fill="none">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="50%" r="60%"><stop offset="0%" stop-color="#ebf3ff"/><stop offset="100%" stop-color="#f2f5fa"/></radialGradient>
+  </defs>
+  <rect width="400" height="300" rx="24" fill="url(#bg)"/>
+  <ellipse cx="200" cy="248" rx="115" ry="14" fill="#10213d" opacity="0.16"/>
+  <!-- Handle -->
+  <path d="M126 112 C126 66, 274 66, 274 112" stroke="#1e293b" stroke-width="20" stroke-linecap="round" fill="none"/>
+  <path d="M126 112 C126 66, 274 66, 274 112" stroke="#334155" stroke-width="6" stroke-linecap="round" fill="none"/>
+  <!-- Body -->
+  <rect x="76" y="106" width="248" height="128" rx="64" fill="#0f172a" stroke="#334155" stroke-width="3"/>
+  <ellipse cx="96" cy="170" rx="18" ry="52" fill="#0066ff" opacity="0.35"/>
+  <ellipse cx="304" cy="170" rx="18" ry="52" fill="#00d4ff" opacity="0.35"/>
+  <rect x="164" y="150" width="72" height="36" rx="8" fill="#ef4444"/>
+  <text x="200" y="175" text-anchor="middle" fill="#ffffff" font-family="system-ui, sans-serif" font-weight="800" font-size="22">JBL</text>
+  <rect x="150" y="228" width="100" height="12" rx="6" fill="#06132e"/>
+</svg>

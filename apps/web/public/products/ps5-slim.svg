@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" fill="none">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="50%" r="60%"><stop offset="0%" stop-color="#ebf3ff"/><stop offset="100%" stop-color="#f2f5fa"/></radialGradient>
+    <linearGradient id="body" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#ffffff"/><stop offset="100%" stop-color="#cbd5e1"/></linearGradient>
+  </defs>
+  <rect width="400" height="300" rx="24" fill="url(#bg)"/>
+  <ellipse cx="200" cy="256" rx="110" ry="14" fill="#10213d" opacity="0.14"/>
+  <!-- Console -->
+  <path d="M132 52 C160 44, 178 48, 186 60 L196 242 L118 242 L124 62 Z" fill="url(#body)" stroke="#94a3b8" stroke-width="2"/>
+  <path d="M180 54 L220 54 L228 242 L172 242 Z" fill="#0f172a"/>
+  <path d="M186 62 L190 220" stroke="#0066ff" stroke-width="4" stroke-linecap="round"/>
+  <path d="M214 62 L210 220" stroke="#00d4ff" stroke-width="4" stroke-linecap="round"/>
+  <path d="M268 52 C240 44, 222 48, 214 60 L204 242 L282 242 L276 62 Z" fill="url(#body)" stroke="#94a3b8" stroke-width="2"/>
+  <rect x="118" y="238" width="164" height="10" rx="5" fill="#1e293b"/>
+  <!-- DualSense controller -->
+  <rect x="215" y="196" width="96" height="44" rx="22" fill="#ffffff" stroke="#cbd5e1" stroke-width="2"/>
+  <rect x="242" y="199" width="42" height="18" rx="6" fill="#0f172a"/>
+  <circle cx="236" cy="218" r="7" fill="#1e293b"/>
+  <circle cx="290" cy="218" r="7" fill="#1e293b"/>
+  <circle cx="272" cy="210" r="3" fill="#0066ff"/>
+</svg>

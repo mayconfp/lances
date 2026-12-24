@@ -1,0 +1,397 @@
+@import "tailwindcss";
+
+/* Scrollbar fina e compatível com temas claro/escuro */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--t-line) transparent;
+}
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background-color: var(--t-line);
+  border-radius: 999px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background-color: var(--t-muted);
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   LANCE PRO — Vibe Design Multi-Theme Engine (5 Paletas 100% Autorais)
+   Tema global definido pelo admin (Configurações → Aparência)
+   ═══════════════════════════════════════════════════════════════════════ */
+
+:root,
+[data-theme="emerald-stone"] {
+  --t-canvas: #f3f3f1;
+  --t-surface: #ffffff;
+  --t-anchor: #0e1111;
+  --t-anchor-700: #1d2424;
+  --t-primary: #059669;
+  --t-primary-700: #047857;
+  --t-primary-100: #a7f3d0;
+  --t-primary-50: #ecfdf5;
+  --t-accent: #d97706;
+  --t-accent-50: #fffbeb;
+  --t-line: #e2e2de;
+  --t-ink: #0a0a0a;
+  --t-muted: #5c5f5c;
+  --t-success: #059669;
+  --t-success-50: #ecfdf5;
+  --t-warning: #d97706;
+  --t-warning-50: #fffbeb;
+  --t-danger: #dc2626;
+  --t-danger-50: #fef2f2;
+  --t-grid-stroke: rgba(10, 10, 10, 0.035);
+  --t-glass: rgba(255, 255, 255, 0.85);
+}
+
+[data-theme="obsidian-mint"] {
+  --t-canvas: #090d11;
+  --t-surface: #11171e;
+  --t-anchor: #05070a;
+  --t-anchor-700: #1a2430;
+  --t-primary: #10b981;
+  --t-primary-700: #059669;
+  --t-primary-100: rgba(16, 185, 129, 0.35);
+  --t-primary-50: rgba(16, 185, 129, 0.14);
+  --t-accent: #f59e0b;
+  --t-accent-50: rgba(245, 158, 11, 0.14);
+  --t-line: rgba(255, 255, 255, 0.1);
+  --t-ink: #f1f5f9;
+  --t-muted: #94a3b8;
+  --t-success: #34d399;
+  --t-success-50: rgba(52, 211, 153, 0.14);
+  --t-warning: #fbbf24;
+  --t-warning-50: rgba(251, 191, 36, 0.14);
+  --t-danger: #f87171;
+  --t-danger-50: rgba(248, 113, 113, 0.16);
+  --t-grid-stroke: rgba(255, 255, 255, 0.03);
+  --t-glass: rgba(17, 23, 30, 0.82);
+}
+
+[data-theme="terracotta-sand"] {
+  --t-canvas: #f7f3ee;
+  --t-surface: #ffffff;
+  --t-anchor: #1f1916;
+  --t-anchor-700: #352b26;
+  --t-primary: #c2410c;
+  --t-primary-700: #9a3412;
+  --t-primary-100: #fed7aa;
+  --t-primary-50: #fff7ed;
+  --t-accent: #15803d;
+  --t-accent-50: #f0fdf4;
+  --t-line: #e6dfd5;
+  --t-ink: #1f1916;
+  --t-muted: #6c625a;
+  --t-success: #15803d;
+  --t-success-50: #f0fdf4;
+  --t-warning: #d97706;
+  --t-warning-50: #fffbeb;
+  --t-danger: #dc2626;
+  --t-danger-50: #fef2f2;
+  --t-grid-stroke: rgba(31, 25, 22, 0.035);
+  --t-glass: rgba(255, 255, 255, 0.88);
+}
+
+[data-theme="titanium-cobalt"] {
+  --t-canvas: #0b0f14;
+  --t-surface: #131a23;
+  --t-anchor: #06090d;
+  --t-anchor-700: #1e2a38;
+  --t-primary: #06b6d4;
+  --t-primary-700: #0891b2;
+  --t-primary-100: rgba(6, 182, 212, 0.35);
+  --t-primary-50: rgba(6, 182, 212, 0.14);
+  --t-accent: #22c55e;
+  --t-accent-50: rgba(34, 197, 94, 0.14);
+  --t-line: rgba(255, 255, 255, 0.1);
+  --t-ink: #f1f5f9;
+  --t-muted: #94a3b8;
+  --t-success: #22c55e;
+  --t-success-50: rgba(34, 197, 94, 0.14);
+  --t-warning: #f59e0b;
+  --t-warning-50: rgba(245, 158, 11, 0.14);
+  --t-danger: #f87171;
+  --t-danger-50: rgba(248, 113, 113, 0.16);
+  --t-grid-stroke: rgba(255, 255, 255, 0.03);
+  --t-glass: rgba(19, 26, 35, 0.84);
+}
+
+[data-theme="ivory-olive"] {
+  --t-canvas: #f5f4ef;
+  --t-surface: #ffffff;
+  --t-anchor: #162019;
+  --t-anchor-700: #25362a;
+  --t-primary: #1e4d3b;
+  --t-primary-700: #15392c;
+  --t-primary-100: #bdd4c9;
+  --t-primary-50: #eef5f1;
+  --t-accent: #b45309;
+  --t-accent-50: #fffbeb;
+  --t-line: #dfddd3;
+  --t-ink: #162019;
+  --t-muted: #5a635c;
+  --t-success: #1e4d3b;
+  --t-success-50: #eef5f1;
+  --t-warning: #b45309;
+  --t-warning-50: #fffbeb;
+  --t-danger: #b91c1c;
+  --t-danger-50: #fef2f2;
+  --t-grid-stroke: rgba(22, 32, 25, 0.035);
+  --t-glass: rgba(255, 255, 255, 0.88);
+}
+
+@theme inline {
+  --color-midnight: var(--t-anchor);
+  --color-midnight-700: var(--t-anchor-700);
+  --color-royal: var(--t-primary);
+  --color-royal-700: var(--t-primary-700);
+  --color-royal-100: var(--t-primary-100);
+  --color-royal-50: var(--t-primary-50);
+  --color-cyan: var(--t-accent);
+  --color-cyan-50: var(--t-accent-50);
+
+  --color-surface: var(--t-surface);
+  --color-ice: var(--t-canvas);
+  --color-line: var(--t-line);
+  --color-ink: var(--t-ink);
+  --color-muted: var(--t-muted);
+
+  --color-success: var(--t-success);
+  --color-success-50: var(--t-success-50);
+  --color-warning: var(--t-warning);
+  --color-warning-50: var(--t-warning-50);
+  --color-danger: var(--t-danger);
+  --color-danger-50: var(--t-danger-50);
+
+  --font-sans: var(--font-inter), "Inter", system-ui, sans-serif;
+  --font-display: var(--font-space), "Space Grotesk", "Inter", sans-serif;
+  --font-mono: var(--font-jetbrains), "JetBrains Mono", ui-monospace, monospace;
+
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px -10px rgba(0, 0, 0, 0.14);
+  --shadow-lift: 0 4px 8px rgba(0, 0, 0, 0.08), 0 18px 38px -14px var(--t-primary-100);
+}
+
+/* Vibe Design Keyframes (Finex + Fluxora + Volta + Digital Architect) */
+@keyframes pop {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.1); }
+  100% { transform: scale(1); }
+}
+
+@keyframes beam-spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes lines-slide {
+  0% { background-position: 0 0; }
+  100% { background-position: 24px 0; }
+}
+
+@keyframes fadeSlideIn {
+  0% { opacity: 0; transform: translateY(20px); filter: blur(6px); }
+  /* none (e não translateY(0)/blur(0)): o estado final fica parado na página e um
+     transform/filter ativo prenderia janelas `position: fixed` dentro do bloco. */
+  100% { opacity: 1; transform: none; filter: none; }
+}
+
+@keyframes marquee {
+  0% { transform: translateX(0); }
+  100% { transform: translateX(-50%); }
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background-color: var(--t-canvas);
+  background-image:
+    linear-gradient(to right, var(--t-grid-stroke) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--t-grid-stroke) 1px, transparent 1px);
+  background-size: 64px 64px;
+  color: var(--t-ink);
+  font-family: var(--font-sans);
+  overflow-x: hidden;
+  transition: background-color 280ms ease, color 280ms ease;
+}
+
+.card {
+  position: relative;
+  background-color: var(--t-surface);
+  border: 1px solid var(--t-line);
+  border-radius: 1.25rem;
+  box-shadow: var(--shadow-card);
+  transition: background-color 240ms ease, border-color 240ms ease, transform 220ms cubic-bezier(0.4, 0, 0.2, 1), box-shadow 220ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* Specular masked gradient border (Fluxora Vibe Design) */
+.border-gradient {
+  position: relative;
+}
+.border-gradient::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(135deg, var(--t-primary-100) 0%, transparent 45%, var(--t-line) 100%);
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+
+.card-hover:hover {
+  transform: translateY(-3px);
+  box-shadow: var(--shadow-lift);
+  border-color: var(--t-primary-100);
+}
+
+/* Beam-Spin signature CTA button (Finex Vibe Design) */
+.btn-beam {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0.8rem 1.5rem;
+  border-radius: 9999px;
+  font-weight: 700;
+  font-size: 0.9rem;
+  color: #ffffff;
+  background: var(--t-anchor);
+  overflow: hidden;
+  transition: transform 180ms ease, box-shadow 220ms ease;
+  cursor: pointer;
+}
+.btn-beam::before {
+  content: "";
+  position: absolute;
+  inset: -120%;
+  background: conic-gradient(from 0deg, transparent 0 280deg, var(--t-primary) 330deg, var(--t-accent) 360deg);
+  animation: beam-spin 3.2s linear infinite;
+  z-index: 0;
+}
+.btn-beam::after {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  border-radius: inherit;
+  background: var(--t-anchor);
+  z-index: 1;
+}
+.btn-beam > * {
+  position: relative;
+  z-index: 2;
+}
+.btn-beam:hover:not(:disabled) {
+  transform: translateY(-1px) scale(1.015);
+  box-shadow: 0 12px 30px -10px var(--t-primary);
+}
+
+.btn-primary {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  background-color: var(--t-primary);
+  color: #ffffff;
+  font-weight: 800;
+  border-radius: 0.9rem;
+  padding: 0.75rem 1.25rem;
+  box-shadow: 0 8px 20px -8px var(--t-primary);
+  overflow: hidden;
+  transition: background-color 160ms ease, transform 160ms ease, box-shadow 160ms ease;
+  cursor: pointer;
+}
+.btn-primary::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -100%;
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.22), transparent);
+  transition: left 480ms ease;
+}
+.btn-primary:hover:not(:disabled)::before {
+  left: 100%;
+}
+.btn-primary:hover:not(:disabled) {
+  background-color: var(--t-primary-700);
+  transform: translateY(-1px);
+}
+.btn-primary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  background-color: var(--t-surface);
+  color: var(--t-ink);
+  border: 1px solid var(--t-line);
+  font-weight: 700;
+  border-radius: 0.9rem;
+  padding: 0.75rem 1.25rem;
+  transition: background-color 150ms ease, border-color 150ms ease;
+  cursor: pointer;
+}
+.btn-secondary:hover:not(:disabled) {
+  border-color: var(--t-primary);
+  background-color: var(--t-primary-50);
+}
+
+.price-pop {
+  font-family: var(--font-mono);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  animation: pop 0.35s ease-out;
+}
+
+.input-field {
+  width: 100%;
+  border-radius: 0.85rem;
+  border: 1px solid var(--t-line);
+  background-color: var(--t-surface);
+  padding: 0.7rem 0.9rem;
+  font-size: 0.92rem;
+  color: var(--t-ink);
+  outline: none;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+.input-field:focus {
+  border-color: var(--t-primary);
+  box-shadow: 0 0 0 3px var(--t-primary-50);
+}
+
+.animate-reveal {
+  animation: fadeSlideIn 0.65s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-marquee {
+  display: flex;
+  width: max-content;
+  animation: marquee 28s linear infinite;
+}
+.animate-marquee:hover {
+  animation-play-state: paused;
+}
+
+/* Rolagem horizontal sem barra visível (carrosséis) */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}

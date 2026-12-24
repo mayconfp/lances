@@ -1,0 +1,33 @@
+# Dependencies
+node_modules/
+
+# Build outputs & caches
+.next/
+.next-*/
+dist/
+out/
+build/
+coverage/
+*.tsbuildinfo
+.turbo/
+.cache/
+
+# Environment variables & secrets (NEVER commit to Gitea)
+.env
+.env.*
+!.env.example
+
+# Certificates & private keys
+*.pem
+*.key
+*.crt
+*.p12
+
+# Logs & OS/editor junk
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json

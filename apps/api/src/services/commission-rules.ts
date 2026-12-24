@@ -1,0 +1,105 @@
+import type { AffiliatePurchaseMode } from "@lances/shared";
+
+/** Valor fixo garantido de CPA na 1ª recarga paga do indicado (R$ 10,00 = 1000 centavos). */
+export const AFFILIATE_FIRST_PURCHASE_CPA_CENTS = 1000;
+
+/**
+ * Comissão POR RECARGA de um indicado (afiliado ou "indique e ganhe").
+ *
+ * Regras:
+ *  - Modo `cpa`: paga exatamente R$ 10,00 (`AFFILIATE_FIRST_PURCHASE_CPA_CENTS`) APENAS na
+ *    1ª recarga paga do indicado, independentemente do valor do pacote (sem redução por
+ *    `maxPctOfPurchase` ou `minPurchaseCents`). Da 2ª recarga em diante retorna R$ 0,00
+ *    (`limitedBy: "cpa_repeat"`), passando o afiliado a ganhar somente via Revshare.
+ *  - Modo `percent` (afiliado % ou "indique e ganhe"): respeita as travas globais definidas
+ *    pelo admin em Configurações (`minPurchaseCents` e teto `maxPctOfPurchase`% do valor pago).
+ */
+export interface PurchaseCommissionInput {
+  amountCents: number;
+  mode: AffiliatePurchaseMode;
+  /** % (em bps) para o modo `percent`. */
+  rateBps: number;
+  /** Valor fixo configurado para CPA (padrão R$ 10,00 = 1000 centavos). */
+  cpaCents?: number;
+  /** Se esta é a 1ª recarga paga (`kind = 'token_package' AND status = 'paid'`) do indicado. */
+  isFirstPurchase?: boolean;
+  minPurchaseCents: number;
+  maxPctOfPurchase: number;
+}
+
+export type PurchaseCommissionLimit =
+  | "mode_none"
+  | "min_purchase"
+  | "max_pct"
+  | "cpa_repeat"
+  | null;
+
+export interface PurchaseCommissionResult {
+  amountCents: number;
+  /** Taxa efetiva em bps (limitada a 8000 bps da constraint do banco). */
+  rateBps: number;
+  /** Valor antes do teto, para auditoria. */
+  uncappedCents: number;
+  limitedBy: PurchaseCommissionLimit;
+}
+
+const MAX_RATE_BPS = 8000;
+
+export function computePurchaseCommission(i: PurchaseCommissionInput): PurchaseCommissionResult {
+  const amount = Math.max(0, Math.floor(i.amountCents));
+  if (i.mode === "none" || amount === 0) {
+    return { amountCents: 0, rateBps: 0, uncappedCents: 0, limitedBy: "mode_none" };
+  }
+
+  if (i.mode === "cpa") {
+    const isFirst = i.isFirstPurchase ?? true;
+    if (isFirst) {
+      const fixedCpa =
+        i.cpaCents !== undefined && i.cpaCents > 0
+          ? Math.floor(i.cpaCents)
+          : AFFILIATE_FIRST_PURCHASE_CPA_CENTS;
+      return {
+        amountCents: fixedCpa,
+        rateBps: Math.min(MAX_RATE_BPS, Math.floor((fixedCpa * 10000) / amount)),
+        uncappedCents: fixedCpa,
+        limitedBy: null,
+      };
+    }
+    if (i.rateBps <= 0) {
+      return { amountCents: 0, rateBps: 0, uncappedCents: 0, limitedBy: "cpa_repeat" };
+    }
+    // 2ª recarga em diante com % configurável: cai no cálculo percentual abaixo
+    // respeitando `minPurchaseCents` e `maxPctOfPurchase`.
+  }
+
+  const raw = Math.floor((amount * Math.max(0, i.rateBps)) / 10000);
+  if (amount < Math.max(0, i.minPurchaseCents)) {
+    return { amountCents: 0, rateBps: 0, uncappedCents: raw, limitedBy: "min_purchase" };
+  }
+  const capPct = Math.min(Math.max(0, i.maxPctOfPurchase), MAX_RATE_BPS / 100);
+  const cap = Math.floor((amount * capPct) / 100);
+  const value = Math.min(raw, cap);
+  return {
+    amountCents: value,
+    rateBps: Math.min(MAX_RATE_BPS, Math.floor((value * 10000) / amount)),
+    uncappedCents: raw,
+    limitedBy: raw > cap ? "max_pct" : null,
+  };
+}
+
+/**
+ * Revshare sobre a perda líquida, DESCONTANDO o que o afiliado já ganhou por recarga
+ * nas mesmas compras apuradas: assim % + revshare nunca pagam duas vezes pelo mesmo dinheiro.
+ */
+export function computeRevshareCommission(input: {
+  netLossCents: number;
+  revshareBps: number;
+  alreadyEarnedCents: number;
+}): { grossCents: number; amountCents: number } {
+  const bps = Math.min(MAX_RATE_BPS, Math.max(0, input.revshareBps));
+  const gross = Math.floor((Math.max(0, input.netLossCents) * bps) / 10000);
+  return {
+    grossCents: gross,
+    amountCents: Math.max(0, gross - Math.max(0, input.alreadyEarnedCents)),
+  };
+}

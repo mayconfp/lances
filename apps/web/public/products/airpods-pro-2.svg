@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" fill="none">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="50%" r="60%"><stop offset="0%" stop-color="#ecfdf3"/><stop offset="100%" stop-color="#f2f5fa"/></radialGradient>
+  </defs>
+  <rect width="400" height="300" rx="24" fill="url(#bg)"/>
+  <ellipse cx="200" cy="248" rx="90" ry="12" fill="#10213d" opacity="0.12"/>
+  <!-- Case -->
+  <rect x="116" y="128" width="168" height="106" rx="38" fill="#ffffff" stroke="#cbd5e1" stroke-width="3"/>
+  <line x1="116" y1="168" x2="284" y2="168" stroke="#e2e8f0" stroke-width="2"/>
+  <circle cx="200" cy="186" r="3.5" fill="#16a34a"/>
+  <!-- Earbuds -->
+  <rect x="150" y="68" width="34" height="66" rx="17" fill="#ffffff" stroke="#cbd5e1" stroke-width="2.5"/>
+  <rect x="142" y="68" width="44" height="32" rx="16" fill="#f8fafc" stroke="#cbd5e1" stroke-width="2.5"/>
+  <ellipse cx="148" cy="84" rx="6" ry="9" fill="#0f172a"/>
+  <rect x="216" y="68" width="34" height="66" rx="17" fill="#ffffff" stroke="#cbd5e1" stroke-width="2.5"/>
+  <rect x="214" y="68" width="44" height="32" rx="16" fill="#f8fafc" stroke="#cbd5e1" stroke-width="2.5"/>
+  <ellipse cx="252" cy="84" rx="6" ry="9" fill="#0f172a"/>
+</svg>

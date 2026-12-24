@@ -1,0 +1,19 @@
+{
+  "name": "lances-platform",
+  "private": true,
+  "version": "0.2.0",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:api": "npm --workspace @lances/api run dev",
+    "dev:web": "npm --workspace @lances/web run dev",
+    "build": "npm --workspace @lances/shared run build && npm --workspace @lances/api run build && npm --workspace @lances/web run build",
+    "typecheck": "npm --workspace @lances/shared run typecheck && npm --workspace @lances/api run typecheck && npm --workspace @lances/web run typecheck",
+    "test": "npm --workspace @lances/api run test",
+    "db:migrate": "npm --workspace @lances/api run db:migrate",
+    "db:seed": "npm --workspace @lances/api run db:seed",
+    "seed:admin": "npm --workspace @lances/api run seed:admin"
+  }
+}
