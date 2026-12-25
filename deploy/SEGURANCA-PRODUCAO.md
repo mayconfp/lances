@@ -53,7 +53,7 @@ Em ordem:
 
 ## 2. Cloudflare R2 (fotos e vídeos)
 
-- [ ] **Bucket público** (fotos de produto e vídeos aprovados): servir por **domínio próprio** (ex.: `midia.SEU_DOMINIO.com.br`), não pelo `r2.dev`. Com o domínio próprio, WAF, hotlink e rate limit da Cloudflare valem para as mídias. Depois, **desligar o acesso r2.dev**.
+- [x] **Bucket público** (fotos de produto e vídeos aprovados) — feito: `https://midia.globalnexus.sbs`, r2.dev desligado, hotlink ligado: servir por **domínio próprio** (ex.: `midia.SEU_DOMINIO.com.br`), não pelo `r2.dev`. Com o domínio próprio, WAF, hotlink e rate limit da Cloudflare valem para as mídias. Depois, **desligar o acesso r2.dev**.
 - [ ] **Bucket privado** (vídeos de clientes em análise e comprovantes de saque): **sem acesso público**. Só abre por link assinado temporário gerado pela API **[código]**.
 - [ ] **CORS** dos dois buckets: só `PUT` e `GET`, origem `https://SEU_DOMINIO.com.br`, cabeçalhos `content-type`, `content-length`.
 - [ ] Token da API do R2: **novo token** só com "Object Read & Write" nos **dois buckets** (nada de "Admin"). O token usado no desenvolvimento foi compartilhado em conversa: **revogar**.
