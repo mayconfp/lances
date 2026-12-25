@@ -3,6 +3,9 @@
 # Rode como root:  sudo bash /opt/lances/app/deploy/configurar-backup-externo.sh
 # Use uma chave do R2 SÓ para backups (permissão "Object Read & Write" só no bucket de backups),
 # diferente da chave que o site usa. Você digita a chave aqui; ela não aparece na tela.
+# Na chave de backup, em "Filtragem de endereço IP > Incluir", ponha o IPv4 do servidor:
+# o envio sai sempre por ele (curl -4). Na chave do SITE não ponha filtro: o navegador
+# do cliente envia e abre fotos direto no R2 com links assinados por ela.
 set -euo pipefail
 umask 077
 mkdir -p /etc/lances

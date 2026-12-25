@@ -41,10 +41,12 @@ if [ -s "$PUBKEY" ]; then
     KEY="db/$(basename "$FILE").gpg"
     URL="https://${R2_BACKUP_ACCOUNT_ID}.r2.cloudflarestorage.com/${R2_BACKUP_BUCKET}/${KEY}"
     # A chave e o segredo vão por arquivo (-K), nunca na linha de comando (ps mostraria).
+    # -4: sai sempre pelo IPv4 fixo do servidor (o IPv6 dele muda), para a chave de
+    # backup poder ficar travada nesse IP no Cloudflare ("Filtragem de endereço IP").
     CURLCFG=$(mktemp)
     chmod 600 "$CURLCFG"
     printf 'user = "%s:%s"\n' "$R2_BACKUP_ACCESS_KEY_ID" "$R2_BACKUP_SECRET_ACCESS_KEY" > "$CURLCFG"
-    if curl -sS --fail --retry 3 --max-time 600 -K "$CURLCFG" --aws-sigv4 "aws:amz:auto:s3" \
+    if curl -4 -sS --fail --retry 3 --max-time 600 -K "$CURLCFG" --aws-sigv4 "aws:amz:auto:s3" \
          -H "Content-Type: application/octet-stream" -T "$FILE.gpg" "$URL" -o /dev/null; then
       echo "enviado para o R2: ${R2_BACKUP_BUCKET}/${KEY}"
       rm -f "$FILE.gpg"
