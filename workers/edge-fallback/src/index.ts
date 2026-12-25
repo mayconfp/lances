@@ -30,13 +30,16 @@ export const META_ASN = 32934;
 export const META_ASNS = new Set<number>([32934, 63293, 54115, 149642]);
 const META_ORG_REGEX = /\b(meta platforms|facebook)\b/i;
 
-// Provedores de nuvem / hospedagem / VPS (BR e exterior).
+// Provedores de nuvem / hospedagem / VPS / proxies (BR e exterior).
 // Exclui propositalmente Cloudflare WARP / Apple Private Relay para evitar falso positivo.
 export const DATACENTER_ASNS = new Set<number>([
   16509, 14618, 396982, 15169, 8075, 14061, 16276, 24940, 213230, 63949,
   20473, 51167, 40021, 31898, 45102, 37963, 132203, 45090, 12876, 60781,
   28753, 9009, 212238, 60068, 62240, 40676, 36352, 47583, 27715, 262589,
 ]);
+
+export const DATACENTER_ORG_REGEX =
+  /\b(amazon|aws|google cloud|microsoft corporation|azure|digitalocean|hetzner|ovh|contabo|linode|vultr|choopa|oracle|hostinger|locaweb|kinghost|scaleway|leaseweb|m247|datacamp|cdn77|clouvider|colocrossing|psychz|upcloud|kamatera|hostgator|godaddy|ionos|alibaba|tencent|huawei cloud|bright data|luminati|oxylabs|smartproxy|iproyal|packetstream)\b/i;
 
 // Captura crawlers e previewers da Meta/WhatsApp, preservando clientes reais
 // clicando em links dentro do app mobile do Instagram em rede residencial/móvel.
@@ -45,6 +48,78 @@ export const META_CRAWLER_UA_REGEX =
 
 export const GENERIC_BOT_REGEX =
   /bot|crawler|spider|headless|playwright|puppeteer|selenium|webdriver|phantomjs|lighthouse|preview|facebookexternalhit|telegrambot|twitterbot|slackbot|discordbot|linkedinbot|embedly|scrape|scrapy|curl|wget|python-requests|python-urllib|aiohttp|httpx|go-http-client|node-fetch|undici|axios|okhttp|apache-httpclient|postmanruntime|insomnia|jsdom|colly|zgrab|masscan|nmap|nikto|sqlmap|nuclei|ffuf|gobuster/i;
+
+// Agentes de IA on-demand, crawlers especiais do Google (sem "bot" no nome),
+// previewers sociais, auditores de SEO/performance, monitores e scanners.
+// Não inclui "bytedance" nem "instagram" para preservar WebViews reais de celular.
+export const EXTRA_AGENT_AND_CRAWLER_REGEX =
+  /chatgpt-user|oai-searchbot|claude-user|claude-web|perplexity-user|mistralai-user|google-extended|google-cloudvertexbot|googleother|applebot-extended|bytespider|tiktokspider|ccbot|cohere-ai|diffbot|duckassistbot|petalbot|timpibot|webzio-extended|adsbot-google|mediapartners-google|storebot-google|google-safety|google-inspectiontool|google-read-aloud|apis-google|feedfetcher-google|google-site-verification|googleproducer|google-adwords|google-pagerenderer|google-favicon|snapchat|pinterest|vkshare|quora link preview|flipboardproxy|skypeuripreview|viber|line-poker|kakaotalk-scrap|gtmetrix|pingdom|statuscake|datadog|newrelic|uptimerobot|checkly|site24x7|freshping|hetrixtools|w3c_validator|validator\.nu|screaming frog|ahrefs|semrush|mj12|dotbot|rogerbot|blexbot|dataforseo|censys|shodan|internetmeasurement|expanse|rapid7|qualys/i;
+
+const ROBOTS_TXT = [
+  "User-agent: GPTBot",
+  "Disallow: /",
+  "User-agent: ChatGPT-User",
+  "Disallow: /",
+  "User-agent: OAI-SearchBot",
+  "Disallow: /",
+  "User-agent: ClaudeBot",
+  "Disallow: /",
+  "User-agent: Claude-User",
+  "Disallow: /",
+  "User-agent: Claude-Web",
+  "Disallow: /",
+  "User-agent: anthropic-ai",
+  "Disallow: /",
+  "User-agent: CCBot",
+  "Disallow: /",
+  "User-agent: Google-Extended",
+  "Disallow: /",
+  "User-agent: Google-CloudVertexBot",
+  "Disallow: /",
+  "User-agent: GoogleOther",
+  "Disallow: /",
+  "User-agent: PerplexityBot",
+  "Disallow: /",
+  "User-agent: Perplexity-User",
+  "Disallow: /",
+  "User-agent: MistralAI-User",
+  "Disallow: /",
+  "User-agent: Bytespider",
+  "Disallow: /",
+  "User-agent: Amazonbot",
+  "Disallow: /",
+  "User-agent: Applebot-Extended",
+  "Disallow: /",
+  "User-agent: meta-externalagent",
+  "Disallow: /",
+  "User-agent: meta-externalfetcher",
+  "Disallow: /",
+  "User-agent: meta-webindexer",
+  "Disallow: /",
+  "User-agent: FacebookBot",
+  "Disallow: /",
+  "User-agent: Diffbot",
+  "Disallow: /",
+  "User-agent: cohere-ai",
+  "Disallow: /",
+  "User-agent: ImagesiftBot",
+  "Disallow: /",
+  "User-agent: Omgilibot",
+  "Disallow: /",
+  "User-agent: YouBot",
+  "Disallow: /",
+  "",
+  "User-agent: *",
+  "Allow: /",
+  "Disallow: /admin",
+  "Disallow: /api/",
+  "Disallow: /minha-conta",
+  "Disallow: /afiliado",
+  "Disallow: /entrar",
+  "Disallow: /cadastro",
+  "Disallow: /arquivo-interno",
+  "",
+].join("\n");
 
 const STATIC_ASSET_REGEX =
   /\.(js|mjs|cjs|css|map|png|jpe?g|gif|webp|avif|svg|ico|woff2?|ttf|eot|mp4|webm|mov|pdf|json|xml|txt)$/i;
@@ -134,18 +209,22 @@ const PAGES: Record<string, PageMeta> = {
   },
 };
 
-function isAutomatedApiClient(request: Request): boolean {
+export function isAutomatedApiClient(request: Request): boolean {
   const ua = request.headers.get("User-Agent") || "";
   const cf = ((request as Request & { cf?: CfProperties }).cf || {}) as CfProperties;
   const asn = typeof cf.asn === "number" ? cf.asn : undefined;
   const asOrg = String(cf.asOrganization || "");
+  const secChUa = String(request.headers.get("Sec-Ch-Ua") || "");
 
   return (
     !ua ||
-    (asn !== undefined && META_ASNS.has(asn)) ||
+    /headlesschrome/i.test(secChUa) ||
+    (asn !== undefined && (META_ASNS.has(asn) || DATACENTER_ASNS.has(asn))) ||
     META_ORG_REGEX.test(asOrg) ||
+    DATACENTER_ORG_REGEX.test(asOrg) ||
     META_CRAWLER_UA_REGEX.test(ua) ||
     GENERIC_BOT_REGEX.test(ua) ||
+    EXTRA_AGENT_AND_CRAWLER_REGEX.test(ua) ||
     Boolean(cf.botManagement?.verifiedBot)
   );
 }
@@ -167,15 +246,15 @@ export function computeBotScore(request: Request): number {
 
   let score = 0;
 
-  // 1. Sinais fortes de Meta / crawlers / data centers
+  // 1. Sinais fortes de Meta / crawlers / agentes de IA / data centers
   if ((asn !== undefined && META_ASNS.has(asn)) || META_ORG_REGEX.test(asOrg)) {
     score += 80;
   }
-  if (asn !== undefined && DATACENTER_ASNS.has(asn)) {
+  if ((asn !== undefined && DATACENTER_ASNS.has(asn)) || DATACENTER_ORG_REGEX.test(asOrg)) {
     score += 65;
   }
   if (META_CRAWLER_UA_REGEX.test(ua)) score += 70;
-  if (GENERIC_BOT_REGEX.test(ua)) score += 65;
+  if (GENERIC_BOT_REGEX.test(ua) || EXTRA_AGENT_AND_CRAWLER_REGEX.test(ua)) score += 65;
 
   // 2. Score nativo do Cloudflare (se disponível no plano)
   if (cf.botManagement?.verifiedBot) score += 60;
@@ -429,6 +508,36 @@ export default {
           "x-content-type-options": "nosniff",
         },
       });
+    }
+
+    // 1b. Serve /robots.txt direto da borda (mantém armadilha /arquivo-interno e zera carga na VPS).
+    if (
+      (request.method === "GET" || request.method === "HEAD") &&
+      pathname === "/robots.txt"
+    ) {
+      return new Response(request.method === "HEAD" ? null : ROBOTS_TXT, {
+        status: 200,
+        headers: {
+          "content-type": "text/plain; charset=utf-8",
+          "cache-control": "public, max-age=3600, s-maxage=86400",
+          "x-content-type-options": "nosniff",
+        },
+      });
+    }
+
+    // 1c. Bloqueia bots/crawlers/data centers tentando baixar bundles JS/CSS em /_next/*.
+    if (pathname.startsWith("/_next/")) {
+      if (isAutomatedApiClient(request)) {
+        return new Response("Forbidden", {
+          status: 403,
+          headers: {
+            "content-type": "text/plain; charset=utf-8",
+            "cache-control": "private, no-store",
+            "x-content-type-options": "nosniff",
+          },
+        });
+      }
+      return fetch(request);
     }
 
     // 2. Protege e faz micro-cache de 2s em APIs públicas (webhooks intactos).
