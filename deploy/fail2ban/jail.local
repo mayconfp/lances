@@ -43,3 +43,13 @@ action   = nginx-bloqueio
 maxretry = 30
 findtime = 2m
 bantime  = 6h
+
+# Armadilha: link invisível proibido no robots.txt. Um acesso basta: 24h de bloqueio.
+[lances-armadilha]
+enabled  = true
+filter   = lances-armadilha
+logpath  = /var/log/nginx/lances-real.log
+action   = nginx-bloqueio
+maxretry = 1
+findtime = 1h
+bantime  = 24h

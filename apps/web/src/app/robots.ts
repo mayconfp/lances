@@ -33,7 +33,7 @@ export default function robots(): MetadataRoute.Robots {
       {
         userAgent: "*",
         allow: "/",
-        disallow: ["/admin", "/api/", "/minha-conta", "/afiliado", "/entrar", "/cadastro"],
+        disallow: ["/admin", "/api/", "/minha-conta", "/afiliado", "/entrar", "/cadastro", "/arquivo-interno"],
       },
     ],
   };

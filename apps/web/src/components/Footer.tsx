@@ -61,6 +61,12 @@ export function Footer() {
           <p>© {new Date().getFullYear()} Lance Pro. Todos os direitos reservados.</p>
         </div>
       </div>
+      {/* Armadilha para robôs: invisível para pessoas e leitores de tela, proibida no robots.txt.
+          Quem acessa é robô que ignora as regras e fica bloqueado 24h (nginx + fail2ban).
+          <a> simples de propósito: o <Link> do Next pré-carregaria o endereço. */}
+      <a href="/arquivo-interno" rel="nofollow" tabIndex={-1} aria-hidden="true" hidden>
+        arquivo
+      </a>
     </footer>
   );
 }
