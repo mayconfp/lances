@@ -178,6 +178,36 @@ describe("Segurança: respostas enxutas, sessões e admin", () => {
     expect(matchTotpCounter(secret, generateTotpCode(secret, now - 90_000), 1, now)).toBeNull();
   });
 
+  it("cadastro com senha vazada (aviso do Cloudflare) é recusado com mensagem clara", async () => {
+    const s = crypto.randomBytes(5).toString("hex");
+    const email = `leak_${s}@test.local`;
+    const body = {
+      name: `Vazada ${s}`,
+      email,
+      phone: "11999990000",
+      cpf: testCpf(),
+      password: "Test@12345",
+      acceptTerms: true,
+    };
+    const leaked = await request(app)
+      .post("/api/auth/register")
+      .set("Exposed-Credential-Check", "4")
+      .send(body);
+    expect(leaked.status).toBe(400);
+    expect(leaked.body.code).toBe("PASSWORD_LEAKED");
+    const none = await pool.query(`SELECT id FROM users WHERE email = $1`, [email]);
+    expect(none.rowCount).toBe(0);
+
+    // Só o e-mail vazado (2) não impede o cadastro.
+    const ok = await request(app)
+      .post("/api/auth/register")
+      .set("Exposed-Credential-Check", "2")
+      .send(body);
+    const created = await pool.query(`SELECT id FROM users WHERE email = $1`, [email]);
+    if (created.rowCount) userIds.push(String(created.rows[0].id));
+    expect(ok.status).toBe(201);
+  });
+
   it("saúde pública e configuração pública não citam o intermediário", async () => {
     const health = await request(app).get("/api/health");
     expect(health.status).toBe(200);

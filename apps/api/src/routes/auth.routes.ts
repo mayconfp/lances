@@ -10,6 +10,7 @@ import { config } from "../config.js";
 import { writeAuditLog } from "../core/audit.js";
 import { decryptTotpSecret } from "../core/totp.js";
 import { verifyTurnstileToken } from "../core/turnstile.js";
+import { isPasswordLeakedPerCloudflare, LEAKED_PASSWORD_ERROR } from "../core/leaked-password.js";
 
 const HUMAN_CHECK_ERROR = "Não conseguimos confirmar que você não é um robô. Marque a verificação e tente de novo.";
 import {
@@ -84,6 +85,11 @@ export function createAuthRouter(limiter: SlidingWindowRateLimiter) {
     if (!(await verifyTurnstileToken(parsed.data.turnstileToken, "register", req.ip))) {
       await enforceMinAuthDelay(startMs);
       res.status(400).json({ code: "HUMAN_CHECK_FAILED", error: HUMAN_CHECK_ERROR });
+      return;
+    }
+    if (isPasswordLeakedPerCloudflare(req)) {
+      await enforceMinAuthDelay(startMs);
+      res.status(400).json({ code: "PASSWORD_LEAKED", error: LEAKED_PASSWORD_ERROR });
       return;
     }
 
