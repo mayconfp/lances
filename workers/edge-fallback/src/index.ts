@@ -27,6 +27,8 @@ interface PageMeta {
 export const THRESHOLD = 60;
 
 export const META_ASN = 32934;
+export const META_ASNS = new Set<number>([32934, 63293, 54115, 149642]);
+const META_ORG_REGEX = /\b(meta platforms|facebook)\b/i;
 
 // Provedores de nuvem / hospedagem / VPS (BR e exterior).
 // Exclui propositalmente Cloudflare WARP / Apple Private Relay para evitar falso positivo.
@@ -39,7 +41,7 @@ export const DATACENTER_ASNS = new Set<number>([
 // Captura crawlers e previewers da Meta/WhatsApp, preservando clientes reais
 // clicando em links dentro do app mobile do Instagram em rede residencial/móvel.
 export const META_CRAWLER_UA_REGEX =
-  /facebookexternalhit|facebookcatalog|facebot|meta-external|^\s*whatsapp\/|whatsapp\/[\d.]+$/i;
+  /facebookexternalhit|facebookcatalog|facebot|meta-external|meta-webindexer|^\s*whatsapp\/|whatsapp\/[\d.]+$/i;
 
 export const GENERIC_BOT_REGEX =
   /bot|crawler|spider|headless|playwright|puppeteer|selenium|webdriver|phantomjs|lighthouse|preview|facebookexternalhit|telegrambot|twitterbot|slackbot|discordbot|linkedinbot|embedly|scrape|scrapy|curl|wget|python-requests|python-urllib|aiohttp|httpx|go-http-client|node-fetch|undici|axios|okhttp|apache-httpclient|postmanruntime|insomnia|jsdom|colly|zgrab|masscan|nmap|nikto|sqlmap|nuclei|ffuf|gobuster/i;
@@ -136,10 +138,12 @@ function isAutomatedApiClient(request: Request): boolean {
   const ua = request.headers.get("User-Agent") || "";
   const cf = ((request as Request & { cf?: CfProperties }).cf || {}) as CfProperties;
   const asn = typeof cf.asn === "number" ? cf.asn : undefined;
+  const asOrg = String(cf.asOrganization || "");
 
   return (
     !ua ||
-    asn === META_ASN ||
+    (asn !== undefined && META_ASNS.has(asn)) ||
+    META_ORG_REGEX.test(asOrg) ||
     META_CRAWLER_UA_REGEX.test(ua) ||
     GENERIC_BOT_REGEX.test(ua) ||
     Boolean(cf.botManagement?.verifiedBot)
@@ -164,7 +168,7 @@ export function computeBotScore(request: Request): number {
   let score = 0;
 
   // 1. Sinais fortes de Meta / crawlers / data centers
-  if (asn === META_ASN || asOrg.includes("meta") || asOrg.includes("facebook")) {
+  if ((asn !== undefined && META_ASNS.has(asn)) || META_ORG_REGEX.test(asOrg)) {
     score += 80;
   }
   if (asn !== undefined && DATACENTER_ASNS.has(asn)) {
