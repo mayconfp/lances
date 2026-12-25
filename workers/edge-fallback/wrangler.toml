@@ -1,0 +1,24 @@
+name = "lancepro-edge-fallback"
+main = "src/index.ts"
+compatibility_date = "2026-12-25"
+compatibility_flags = ["nodejs_compat"]
+
+[observability]
+enabled = true
+
+[observability.traces]
+enabled = true
+
+[vars]
+SITE_ORIGIN = "https://globalnexus.sbs"
+BRAND_NAME = "Lance Pro"
+OG_IMAGE_PATH = "/og-image.png"
+
+# Para reutilizar em outro domínio, substitua globalnexus.sbs abaixo e em SITE_ORIGIN.
+[[routes]]
+pattern = "globalnexus.sbs/*"
+zone_name = "globalnexus.sbs"
+
+[[routes]]
+pattern = "www.globalnexus.sbs/*"
+zone_name = "globalnexus.sbs"
