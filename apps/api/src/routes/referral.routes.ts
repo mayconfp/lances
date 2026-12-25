@@ -428,14 +428,22 @@ referralRouter.get("/affiliate/me", async (req, res) => {
     ),
     getPlatformSettings(),
     pool.query(
-      `SELECT name, price_cents, affiliate_cpa_cents FROM bid_packages
+      `SELECT name, price_cents FROM bid_packages
        WHERE active = TRUE ORDER BY sort_order ASC, price_cents ASC`
     ),
     fetchInvitedUsers(req.user!.id, ["affiliate"], ["affiliate", "revshare"]),
   ]);
 
   const purchaseMode = String(aff.purchase_mode || "percent") as "percent" | "cpa" | "none";
-  // Quanto o afiliado ganha em cada pacote (CPA paga R$ 10,00 fixos apenas na 1ª recarga).
+  // CPA = valor fixo que o admin definiu para este afiliado, só na 1ª recarga do indicado.
+  const cpaCents =
+    aff.cpa_cents === null || aff.cpa_cents === undefined
+      ? AFFILIATE_FIRST_PURCHASE_CPA_CENTS
+      : Math.max(0, Number(aff.cpa_cents));
+  // Revshare efetivo: nunca passa do teto que o admin definiu em Configurações.
+  const revshareCapBps = Math.max(0, Math.min(8000, Math.floor(Number(settings.revshare_max_pct ?? 30) * 100)));
+  const effectiveRevshareBps = Math.min(Number(aff.revshare_bps || 0), revshareCapBps);
+  // Quanto o afiliado ganha em cada pacote (CPA só na 1ª recarga).
   const packageEarnings = pkgRes.rows.map((p) => {
     const priceCents = Number(p.price_cents);
     const calc = (rateBps: number, isFirstPurchase: boolean) =>
@@ -443,7 +451,7 @@ referralRouter.get("/affiliate/me", async (req, res) => {
         amountCents: priceCents,
         mode: purchaseMode,
         rateBps,
-        cpaCents: AFFILIATE_FIRST_PURCHASE_CPA_CENTS,
+        cpaCents,
         isFirstPurchase,
         minPurchaseCents: settings.commission_min_purchase_cents,
         maxPctOfPurchase: settings.commission_max_pct_of_purchase,
@@ -468,10 +476,11 @@ referralRouter.get("/affiliate/me", async (req, res) => {
       commissionBps: Number(aff.commission_bps),
       firstPurchaseBps: Number(aff.first_purchase_bps),
       purchaseMode,
+      cpaCents,
       packageEarnings,
       commissionMinPurchaseCents: settings.commission_min_purchase_cents,
       commissionMaxPctOfPurchase: settings.commission_max_pct_of_purchase,
-      revshareBps: Number(aff.revshare_bps || 0),
+      revshareBps: effectiveRevshareBps,
       revshareBaseCents: Number(revRes.rows[0]?.base || 0),
       revshareEarnedCents: Number(revRes.rows[0]?.earned || 0),
       payoutMinCents: settings.payout_min_cents,

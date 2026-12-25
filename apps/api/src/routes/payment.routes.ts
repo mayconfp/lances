@@ -10,6 +10,7 @@ import {
   WebhookSignatureError,
 } from "../gateways/gateway.interface.js";
 import { gatewayRegistry } from "../gateways/gateway.registry.js";
+import { pool } from "../db/pool.js";
 import { requireAuth } from "../middleware/auth.js";
 import {
   PaymentError,
@@ -20,9 +21,47 @@ import {
   syncChargeFromProvider,
 } from "../services/payment.service.js";
 
-/** Processa o evento já autenticado. Nunca lança: o provedor já recebeu 200. */
 /** Novas tentativas quando o processamento falha (ex.: banco fora por instantes). Tudo é idempotente. */
 const WEBHOOK_RETRY_DELAYS_MS = [2_000, 10_000, 30_000, 120_000];
+
+/**
+ * Aviso de PIX PAGO de uma cobrança que não existe no nosso banco: guarda para conferência (a
+ * conferência automática avisa o admin). Só registra o que foi provado: assinatura conferida ou
+ * consulta direta na gateway — um aviso falso não enche a tabela nem o Telegram.
+ */
+async function recordUnknownCharge(
+  adapter: PaymentGatewayAdapter,
+  event: Extract<ParsedWebhookEvent, { kind: "cashin" }>
+): Promise<void> {
+  let status = event.status;
+  let amountCents: number | null = event.amountCents ?? null;
+  if (!event.signatureVerified) {
+    if (!adapter.confirmsViaStatusQuery) return;
+    try {
+      const s = await adapter.getChargeStatus(event.externalId);
+      status = s.status;
+      amountCents = s.amountCents ?? amountCents;
+    } catch {
+      return;
+    }
+  }
+  if (status !== "paid") return;
+  await pool.query(
+    `INSERT INTO gateway_unknown_events (provider, external_id, raw_status, status, amount_cents, payload)
+     VALUES ($1, $2, $3, $4, $5, $6)
+     ON CONFLICT (provider, external_id, raw_status) DO NOTHING`,
+    [
+      adapter.name,
+      event.externalId,
+      event.rawStatus || status,
+      status,
+      amountCents,
+      event.rawPayload === undefined ? null : JSON.stringify(event.rawPayload),
+    ]
+  );
+}
+
+/** Processa o evento já autenticado. Nunca lança: o provedor já recebeu 200. */
 
 async function processWebhookEvent(
   adapter: PaymentGatewayAdapter,
@@ -54,6 +93,7 @@ async function processWebhookEvent(
       );
       if (!result) {
         console.warn(`[webhook:${adapter.name}] cobrança desconhecida: ${event.externalId}`);
+        await recordUnknownCharge(adapter, event);
       }
       return;
     }

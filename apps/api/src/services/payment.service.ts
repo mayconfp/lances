@@ -468,7 +468,7 @@ async function creditPurchaseCommissionInTx(client: pg.PoolClient, pay: Record<s
 
   const settings = await getPlatformSettings(client);
   const affRes = await client.query(
-    `SELECT commission_bps, first_purchase_bps, purchase_mode
+    `SELECT commission_bps, first_purchase_bps, purchase_mode, cpa_cents
      FROM affiliates WHERE user_id = $1 AND active = TRUE`,
     [benId]
   );
@@ -488,7 +488,11 @@ async function creditPurchaseCommissionInTx(client: pg.PoolClient, pay: Record<s
       rateBps = isFirstPurchase ? Number(aff.first_purchase_bps) : Number(aff.commission_bps);
     } else if (mode === "cpa") {
       if (isFirstPurchase) {
-        cpaCents = AFFILIATE_FIRST_PURCHASE_CPA_CENTS;
+        // Valor que o admin definiu para este afiliado/influenciador (0 = sem CPA).
+        cpaCents =
+          aff.cpa_cents === null || aff.cpa_cents === undefined
+            ? AFFILIATE_FIRST_PURCHASE_CPA_CENTS
+            : Math.max(0, Number(aff.cpa_cents));
       } else {
         rateBps = Number(aff.commission_bps || 0);
       }
@@ -639,6 +643,56 @@ async function creditPaymentInTx(
 
     await creditPurchaseCommissionInTx(client, pay);
   } else if (pay.kind === "auction_win" && pay.auction_id) {
+    // PIX do arremate confirmado depois que o prazo venceu e a varredura já tinha cancelado a
+    // entrega (ex.: confirmação da gateway atrasada): o cliente pagou, então a entrega volta a
+    // valer. Só reabre o que a própria varredura cancelou; cancelamento feito pelo admin fica
+    // como está e a conferência automática avisa.
+    const expiredShip = await client.query(
+      `SELECT s.id, s.product_id,
+              COALESCE((al.metadata->>'stockReturned')::boolean, FALSE) AS stock_returned
+       FROM shipments s
+       JOIN LATERAL (
+         SELECT metadata FROM audit_logs
+         WHERE action = 'shipment.expired_unpaid' AND target_type = 'shipment' AND target_id = s.id::text
+         ORDER BY created_at DESC
+         LIMIT 1
+       ) al ON TRUE
+       WHERE s.auction_id = $1 AND s.user_id = $2 AND s.source = 'auction_win' AND s.status = 'canceled'
+       FOR UPDATE OF s`,
+      [pay.auction_id, pay.user_id]
+    );
+    for (const s of expiredShip.rows) {
+      // A unidade tinha voltado ao estoque: segura de novo se ainda houver (sem estoque, compra depois).
+      let reserved = false;
+      if (s.stock_returned && s.product_id) {
+        const st = await client.query(
+          `UPDATE products SET stock = stock - 1 WHERE id = $1 AND stock > 0 RETURNING id`,
+          [s.product_id]
+        );
+        reserved = Boolean(st.rowCount);
+      }
+      await client.query(
+        `UPDATE shipments SET status = 'awaiting_payment', stock_reserved = $2, updated_at = NOW()
+         WHERE id = $1`,
+        [s.id, reserved]
+      );
+      await writeAuditLog(
+        {
+          actorUserId: null,
+          action: "shipment.reopened_late_payment",
+          targetType: "shipment",
+          targetId: String(s.id),
+          metadata: {
+            auctionId: String(pay.auction_id),
+            userId: String(pay.user_id),
+            paymentId,
+            stockReserved: reserved,
+          },
+        },
+        client
+      );
+    }
+
     // Quem escolheu dinheiro não precisa de endereço: vai informar a chave PIX do prêmio.
     await client.query(
       `UPDATE shipments SET status = 'cash_pending', updated_at = NOW()

@@ -178,9 +178,8 @@ export interface PackageDto {
   sortOrder: number;
 }
 
-/** Pacote visto pelo admin: inclui o valor fixo (CPA) pago ao afiliado e o prêmio de indicação. Nunca vai para a loja pública. */
+/** Pacote visto pelo admin: inclui o prêmio de indicação. Nunca vai para a loja pública. */
 export interface AdminPackageDto extends PackageDto {
-  affiliateCpaCents: number;
   referralBonusTokens: number;
   referralRebuyPoints: number;
 }
@@ -481,6 +480,8 @@ export interface AffiliateDashboardDto {
     commissionBps: number;
     firstPurchaseBps: number;
     purchaseMode: AffiliatePurchaseMode;
+    /** Valor fixo do CPA (1ª recarga do indicado), em centavos. */
+    cpaCents: number;
     /** Quanto o afiliado ganha em cada pacote ativo, já com mínimo e teto aplicados. */
     packageEarnings: {
       name: string;
@@ -540,8 +541,10 @@ export interface PlatformSettingsDto {
   commission_hold_days: number;
   /** Recarga abaixo deste valor (centavos) não gera comissão por recarga (% ou CPA). */
   commission_min_purchase_cents: number;
-  /** Teto da comissão por recarga, em % do valor pago (vale para % e CPA). */
+  /** Teto da comissão por recarga, em % do valor pago (não vale para o CPA fixo). */
   commission_max_pct_of_purchase: number;
+  /** Teto do revshare (% da perda líquida do indicado) que o admin permite dar a alguém. */
+  revshare_max_pct: number;
   /** Tema visual do site inteiro, escolhido pelo admin (vale para todos os visitantes). */
   site_theme: ThemeId;
   /** Razão social exibida no rodapé (vazio = não exibe). */
@@ -638,6 +641,7 @@ export interface AdminInfluencerRow {
   code: string;
   purchaseMode: AffiliatePurchaseMode;
   commissionBps: number;
+  cpaCents: number;
   revshareBps: number;
   active: boolean;
   isBlocked: boolean;

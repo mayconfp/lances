@@ -246,7 +246,7 @@ export default function AffiliatePage() {
             )}
             {data.purchaseMode === "cpa" && (
               <>
-                {" "}· 1ª recarga: <strong>R$ 10,00 fixos (CPA)</strong> · 2ª em diante:{" "}
+                {" "}· 1ª recarga: <strong>{formatBrlFromCents(data.cpaCents)} fixos (CPA)</strong> · 2ª em diante:{" "}
                 <strong>
                   {data.commissionBps > 0
                     ? `${(data.commissionBps / 100).toFixed(1).replace(/\.0$/, "")}% por recarga`
@@ -279,7 +279,8 @@ export default function AffiliatePage() {
           <p className="text-xs text-muted mt-1 max-w-2xl">
             {data.purchaseMode === "cpa" ? (
               <>
-                No modelo CPA você recebe R$ 10,00 fixos garantidos na 1ª recarga paga de cada indicado.
+                No modelo CPA você recebe {formatBrlFromCents(data.cpaCents)} fixos na 1ª recarga paga de cada
+                indicado, quando ela for de pelo menos {formatBrlFromCents(data.commissionMinPurchaseCents)}.
                 Toda comissão fica retida {data.holdDays} dias antes de liberar para saque.
               </>
             ) : (
@@ -702,7 +703,7 @@ export default function AffiliatePage() {
 
           <p className="text-[11px] text-muted">
             Por privacidade (LGPD), exibimos apenas o nome abreviado e a UF de cada convidado. No modelo
-            CPA, os R$ 10,00 entram na coluna <strong>CPA / Recarga</strong> assim que a 1ª compra é paga, e
+            CPA, o valor fixo entra na coluna <strong>CPA / Recarga</strong> assim que a 1ª compra é paga, e
             os ganhos das compras seguintes aparecem em <strong>Revshare</strong> quando o cliente utiliza os
             lances.
           </p>

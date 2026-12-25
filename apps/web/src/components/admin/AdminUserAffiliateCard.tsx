@@ -10,6 +10,7 @@ export interface UserAffiliateInfo {
   purchaseMode: string;
   commissionBps: number;
   firstPurchaseBps: number;
+  cpaCents?: number;
   revshareBps: number;
   isManager: boolean;
 }
@@ -18,6 +19,8 @@ type Mode = "percent" | "cpa" | "none";
 
 const pct = (bps: number) => String(bps / 100);
 const toBps = (v: string) => Math.max(0, Math.round(Number(v.replace(",", ".")) * 100) || 0);
+const reais = (cents: number) => String(cents / 100).replace(".", ",");
+const brl = (cents: number) => (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
 /** Na ficha do usuário: transformar em afiliado ou ajustar o que ele ganha. */
 export function AdminUserAffiliateCard({
@@ -37,6 +40,7 @@ export function AdminUserAffiliateCard({
   const [purchasePct, setPurchasePct] = useState(pct(affiliate?.commissionBps ?? 1000));
   const [firstPct, setFirstPct] = useState(pct(affiliate?.firstPurchaseBps ?? 1500));
   const [revsharePct, setRevsharePct] = useState(pct(affiliate?.revshareBps ?? 0));
+  const [cpaReais, setCpaReais] = useState(reais(affiliate?.cpaCents ?? 1000));
   const [isManager, setIsManager] = useState(affiliate?.isManager ?? false);
   const [saving, setSaving] = useState(false);
 
@@ -53,6 +57,7 @@ export function AdminUserAffiliateCard({
           commissionBps: toBps(purchasePct),
           firstPurchaseBps: toBps(firstPct),
           revshareBps: toBps(revsharePct),
+          cpaCents: toBps(cpaReais),
           isManager,
         }),
       });
@@ -67,7 +72,7 @@ export function AdminUserAffiliateCard({
 
   const modeLabel: Record<string, string> = {
     percent: "% de cada recarga",
-    cpa: "valor fixo por pacote (CPA)",
+    cpa: "valor fixo na 1ª recarga (CPA)",
     none: "nada por recarga",
   };
 
@@ -87,7 +92,7 @@ export function AdminUserAffiliateCard({
               {affiliate.purchaseMode === "percent" &&
                 ` (${pct(affiliate.firstPurchaseBps)}% na 1ª, ${pct(affiliate.commissionBps)}% nas seguintes)`}
               {affiliate.purchaseMode === "cpa" &&
-                ` (R$ 10,00 na 1ª${affiliate.commissionBps > 0 ? `, ${pct(affiliate.commissionBps)}% nas seguintes` : ""})`}
+                ` (${brl(affiliate.cpaCents ?? 1000)} na 1ª${affiliate.commissionBps > 0 ? `, ${pct(affiliate.commissionBps)}% nas seguintes` : ""})`}
               {affiliate.revshareBps > 0 && ` + revshare ${pct(affiliate.revshareBps)}%`}
               {affiliate.isManager && " · gerente"}
             </p>
@@ -120,7 +125,7 @@ export function AdminUserAffiliateCard({
               <label className="text-xs font-bold text-ink">Como ganha por recarga</label>
               <select value={mode} onChange={(e) => setMode(e.target.value as Mode)} className="input-field mt-1">
                 <option value="percent">% do valor pago</option>
-                <option value="cpa">Valor fixo por pacote (CPA, definido em Config → Pacotes)</option>
+                <option value="cpa">Valor fixo na 1ª recarga do indicado (CPA)</option>
                 <option value="none">Nada por recarga (só revshare)</option>
               </select>
             </div>
@@ -130,6 +135,12 @@ export function AdminUserAffiliateCard({
                 <input value={firstPct} onChange={(e) => setFirstPct(e.target.value)} inputMode="decimal" className="input-field mt-1" />
               </div>
             )}
+            {mode === "cpa" && (
+              <div>
+                <label className="text-xs font-bold text-ink">Valor do CPA na 1ª recarga (R$)</label>
+                <input value={cpaReais} onChange={(e) => setCpaReais(e.target.value)} inputMode="decimal" className="input-field mt-1" />
+              </div>
+            )}
             {(mode === "percent" || mode === "cpa") && (
               <div>
                 <label className="text-xs font-bold text-ink">% nas recargas seguintes</label>
@@ -137,7 +148,7 @@ export function AdminUserAffiliateCard({
               </div>
             )}
             <div>
-              <label className="text-xs font-bold text-ink">% revshare (0 = desligado, máx. 80)</label>
+              <label className="text-xs font-bold text-ink">% revshare (0 = desligado; máx. = teto de Configurações)</label>
               <input value={revsharePct} onChange={(e) => setRevsharePct(e.target.value)} inputMode="decimal" className="input-field mt-1" />
             </div>
             <label className="flex items-center gap-2 text-xs font-bold text-ink">

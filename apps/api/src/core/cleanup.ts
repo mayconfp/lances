@@ -6,6 +6,7 @@ import {
   runAuctionTimerGuardTick,
 } from "../services/auction-timer.service.js";
 import { cleanupStaleUploads } from "../services/media.service.js";
+import { runIntegrityChecks } from "../services/integrity.service.js";
 import { fillLiveSlotsFromQueue } from "../services/auction-queue.service.js";
 import { settlePendingRevshare } from "../services/revshare.service.js";
 import {
@@ -115,6 +116,21 @@ export function startPeriodicCleanupTask(db: pg.Pool): () => void {
       });
   }, 1_000);
 
+  // Conferência automática do dinheiro (arremate abaixo da meta por MED tardio, PIX pago sem
+  // cadastro, arremate pago com entrega cancelada...): a cada 10 min, avisando 1x cada problema.
+  let integrityRunning = false;
+  const runIntegrity = () => {
+    if (integrityRunning) return;
+    integrityRunning = true;
+    runIntegrityChecks()
+      .catch((err) => console.error("[conferência] erro:", err))
+      .finally(() => {
+        integrityRunning = false;
+      });
+  };
+  const integrityFirst = setTimeout(runIntegrity, 60_000);
+  const integrityInterval = setInterval(runIntegrity, 10 * 60_000);
+
   // Fila automática: coloca no ar a próxima disputa sempre que houver vaga.
   let queueRunning = false;
   const queueInterval = setInterval(() => {
@@ -128,6 +144,8 @@ export function startPeriodicCleanupTask(db: pg.Pool): () => void {
   }, 3_000);
 
   return () => {
+    clearTimeout(integrityFirst);
+    clearInterval(integrityInterval);
     clearInterval(queueInterval);
     clearInterval(timer);
     clearInterval(reconcileTimer);

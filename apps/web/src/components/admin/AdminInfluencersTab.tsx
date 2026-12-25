@@ -54,6 +54,7 @@ export function AdminInfluencersTab({
   const [rebuyPoints, setRebuyPoints] = useState("0");
   const [repeatPct, setRepeatPct] = useState("10");
   const [revsharePct, setRevsharePct] = useState("20");
+  const [cpaReais, setCpaReais] = useState("10");
   const [submitting, setSubmitting] = useState(false);
   const [msg, setMsg] = useState<{ type: "ok" | "error"; text: string } | null>(null);
 
@@ -91,6 +92,7 @@ export function AdminInfluencersTab({
     try {
       const commissionBps = Math.round(Math.max(0, Math.min(50, Number(repeatPct.replace(",", ".")) || 0)) * 100);
       const revshareBps = Math.round(Math.max(0, Math.min(80, Number(revsharePct.replace(",", ".")) || 0)) * 100);
+      const cpaCents = Math.round(Math.max(0, Math.min(1000, Number(cpaReais.replace(",", ".")) || 0)) * 100);
       await apiFetch("/api/admin/influencers", {
         method: "POST",
         body: JSON.stringify({
@@ -107,6 +109,7 @@ export function AdminInfluencersTab({
           rebuyPoints: Math.max(0, Math.floor(Number(rebuyPoints) || 0)),
           commissionBps,
           revshareBps,
+          cpaCents,
         }),
       });
       setMsg({ type: "ok", text: "Influenciador criado com sucesso! Ação registrada em auditoria." });
@@ -122,6 +125,7 @@ export function AdminInfluencersTab({
       setRebuyPoints("0");
       setRepeatPct("10");
       setRevsharePct("20");
+      setCpaReais("10");
       setShowCreate(false);
       await load();
       onChanged();
@@ -170,10 +174,34 @@ export function AdminInfluencersTab({
     }
   };
 
+  const handleEditCpa = async (row: AdminInfluencerRow) => {
+    const current = ((row.cpaCents ?? 1000) / 100).toFixed(2).replace(".", ",");
+    const raw = window.prompt(
+      `Novo valor do CPA (R$) pago na 1ª recarga de cada indicado de ${row.name} (0 = sem CPA):`,
+      current
+    );
+    if (raw === null) return;
+    const reais = Number(raw.replace(/\./g, "").replace(",", "."));
+    if (!Number.isFinite(reais) || reais < 0 || reais > 1000) {
+      alert("Informe um valor entre R$ 0 e R$ 1.000.");
+      return;
+    }
+    try {
+      await apiFetch(`/api/admin/influencers/${row.userId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ cpaCents: Math.round(reais * 100) }),
+      });
+      await load();
+      onChanged();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Erro ao atualizar CPA");
+    }
+  };
+
   const handleEditRevshare = async (row: AdminInfluencerRow) => {
     const currentPct = (row.revshareBps / 100).toFixed(1).replace(/\.0$/, "");
     const raw = window.prompt(
-      `Novo % de Revshare para ${row.name} (0 a 80%):`,
+      `Novo % de Revshare para ${row.name} (não passa do teto definido em Configurações):`,
       currentPct
     );
     if (raw === null) return;
@@ -231,7 +259,7 @@ export function AdminInfluencersTab({
       <div className="rounded-xl border border-royal/20 bg-royal-50/60 px-4 py-3 text-xs text-ink space-y-1">
         <p className="font-bold text-royal">Regra de comissão e segurança</p>
         <p className="text-muted">
-          Todo influenciador nasce em modo <strong>CPA</strong> (<strong>R$ 10,00 fixos</strong> garantidos na 1ª recarga paga do indicado) + <strong>% configurável nas recargas seguintes</strong> (2ª em diante, respeitando mínimo e teto global) + <strong>% de Revshare</strong> sobre a perda líquida (descontando o que já foi pago por recarga).
+          Todo influenciador nasce em modo <strong>CPA</strong> (<strong>valor fixo que você define</strong>, padrão R$ 10,00, na 1ª recarga paga do indicado, a partir da recarga mínima) + <strong>% configurável nas recargas seguintes</strong> (2ª em diante, respeitando mínimo e teto global) + <strong>% de Revshare</strong> sobre a perda líquida (compras do indicado menos o valor dos produtos que ele ganhou, descontando o que já foi pago por recarga). O revshare nunca passa do teto definido em Configurações.
           Lances concedidos ao influenciador <strong>não contabilizam</strong> na meta real de reserva das disputas.
         </p>
       </div>
@@ -293,7 +321,11 @@ export function AdminInfluencersTab({
               <input type="number" min={0} max={50} step="0.5" value={repeatPct} onChange={(e) => setRepeatPct(e.target.value)} className="input-field !py-2 text-xs" />
             </label>
             <label className="space-y-1">
-              <span className="font-bold text-muted">Revshare % (0–80%)</span>
+              <span className="font-bold text-muted">CPA na 1ª recarga (R$)</span>
+              <input type="number" min={0} max={1000} step="0.5" value={cpaReais} onChange={(e) => setCpaReais(e.target.value)} className="input-field !py-2 text-xs" />
+            </label>
+            <label className="space-y-1">
+              <span className="font-bold text-muted">Revshare % (até o teto de Configurações)</span>
               <input type="number" min={0} max={80} step="0.5" value={revsharePct} onChange={(e) => setRevsharePct(e.target.value)} className="input-field !py-2 text-xs" />
             </label>
             <label className="space-y-1">
@@ -361,9 +393,14 @@ export function AdminInfluencersTab({
                   </span>
                 </td>
                 <td className="px-4 py-3 space-x-1 whitespace-nowrap">
-                  <span className="rounded-full bg-royal-50 text-royal px-2 py-0.5 font-bold">
-                    CPA R$ 10 (1ª)
-                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleEditCpa(r)}
+                    className="rounded-full bg-royal-50 text-royal px-2 py-0.5 font-bold hover:bg-royal-100 cursor-pointer"
+                    title="Editar o valor do CPA (1ª recarga do indicado)"
+                  >
+                    CPA {formatBrlFromCents(r.cpaCents ?? 1000)} (1ª)
+                  </button>
                   <button
                     type="button"
                     onClick={() => handleEditRepeatPct(r)}

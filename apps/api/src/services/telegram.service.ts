@@ -11,6 +11,7 @@ import {
   START_AUCTION_SET_SQL,
 } from "./auction-queue.service.js";
 import { getAuctionDtoById } from "./auction-engine.service.js";
+import { REAL_REVENUE_SQL as META_REAL_REVENUE_SQL, TARGET_SQL as META_TARGET_SQL } from "./auction-meta.js";
 import { wsHub } from "../realtime/ws-hub.js";
 import { getPlatformSettings, updatePlatformSettings } from "./settings.service.js";
 
@@ -171,18 +172,10 @@ function fmtRemaining(endsAt: Date | null): string {
   return h > 0 ? `${h}h${String(m).padStart(2, "0")}` : `${m}:${String(sec).padStart(2, "0")}`;
 }
 
-const REAL_REVENUE_SQL = `
-  COALESCE((
-    SELECT SUM(CASE
-      WHEN b.paid_spent > 0 OR b.bonus_spent > 0 OR b.courtesy_spent > 0 THEN b.paid_spent
-      WHEN b.token_bucket = 'paid' THEN a.bid_cost_tokens
-      ELSE 0 END)
-    FROM bids b JOIN users u ON u.id = b.user_id
-    WHERE b.auction_id = a.id AND u.email NOT LIKE '%@sys.internal'
-  ), 0)::int * 100`;
-
-const TARGET_SQL = `CASE WHEN a.target_revenue_cents > 0 THEN a.target_revenue_cents
-                         ELSE ROUND(p.retail_price_cents * a.revenue_multiplier)::bigint END`;
+// Mesma regra da meta usada pela disputa (lance pago de cliente real; sem influenciador,
+// perfil automático, conta bloqueada ou com MED; meta nunca abaixo do preço de loja).
+const REAL_REVENUE_SQL = META_REAL_REVENUE_SQL;
+const TARGET_SQL = META_TARGET_SQL;
 
 // ---------------------------------------------------------------------------
 // Comandos

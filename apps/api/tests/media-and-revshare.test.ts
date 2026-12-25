@@ -405,7 +405,8 @@ describe("Mídia no R2, revshare de afiliado e saques", () => {
   describe("revshare sobre a perda líquida do indicado", () => {
     it("indicado gasta tudo sem arrematar: afiliado ganha a % da perda e não ganha por compra", async () => {
       const aff = await createUser();
-      await makeAffiliate(aff.id, "none", 4000);
+      // 30% = teto padrão do revshare em Configurações.
+      await makeAffiliate(aff.id, "none", 3000);
       const player = await createUser({ referredBy: aff.id });
       const p = await buyPackage(player.id);
 
@@ -419,7 +420,7 @@ describe("Mídia no R2, revshare de afiliado e saques", () => {
       await spendAll(player.id);
       const r = await withTransaction((c) => settleRevshareForUser(player.id, c));
       expect(r).toMatchObject({ spentCents: pkg.price, wonValueCents: 0, netLossCents: pkg.price });
-      expect(r!.commissionCents).toBe(Math.floor(pkg.price * 0.4));
+      expect(r!.commissionCents).toBe(Math.floor(pkg.price * 0.3));
 
       const c = await pool.query(`SELECT * FROM referral_commissions WHERE id = $1`, [r!.commissionId]);
       expect(c.rows[0]).toMatchObject({ kind: "revshare", status: "holding", beneficiary_user_id: aff.id });
@@ -561,21 +562,15 @@ describe("Mídia no R2, revshare de afiliado e saques", () => {
     });
 
     it("integração E2E: (a) 1ª compra de R$ 20,00 paga exatos R$ 10,00 de CPA; (b) 2ª compra paga R$ 0,00 de CPA e gera apenas Revshare", async () => {
-      // Garante um pacote ativo de R$ 20,00 (2000 centavos) para validar o cenário (a)
-      const pkg20Res = await pool.query(
-        `SELECT id, price_cents FROM bid_packages WHERE active = TRUE AND price_cents = 2000 LIMIT 1`
+      // Pacote de R$ 20,00 próprio deste teste: reaproveitar um pacote de outro teste que roda em
+      // paralelo deixava o teste instável (o outro apaga os pagamentos do pacote dele ao terminar).
+      const ins = await pool.query(
+        `INSERT INTO bid_packages (name, price_cents, paid_tokens, bonus_tokens, active, sort_order)
+         VALUES ($1, 2000, 20, 0, TRUE, 99) RETURNING id`,
+        [`Inicial Teste 20 ${crypto.randomBytes(3).toString("hex")}`]
       );
-      let pkg20Id = pkg20Res.rows[0]?.id ? String(pkg20Res.rows[0].id) : "";
-      let createdTempPkg = false;
-      if (!pkg20Id) {
-        const ins = await pool.query(
-          `INSERT INTO bid_packages (name, price_cents, paid_tokens, bonus_tokens, active, sort_order)
-           VALUES ($1, 2000, 20, 0, TRUE, 99) RETURNING id`,
-          [`Inicial Teste 20 ${crypto.randomBytes(3).toString("hex")}`]
-        );
-        pkg20Id = String(ins.rows[0].id);
-        createdTempPkg = true;
-      }
+      const pkg20Id = String(ins.rows[0].id);
+      const createdTempPkg = true;
 
       try {
         const aff = await createUser();

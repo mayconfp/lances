@@ -166,13 +166,14 @@ export async function settleRevshareForUser(
   const wonRes = await client.query(
     `SELECT (
        COALESCE((
-         SELECT SUM(pr.retail_price_cents)::bigint
+         SELECT SUM(COALESCE(sh.prize_retail_cents, pr.retail_price_cents))::bigint
          FROM auctions a
          JOIN products pr ON pr.id = a.product_id
+         LEFT JOIN shipments sh ON sh.auction_id = a.id
          WHERE a.winner_id = $1 AND a.status = 'finished' AND a.finished_at > $2
        ), 0) +
        COALESCE((
-         SELECT SUM(pr2.retail_price_cents)::bigint
+         SELECT SUM(COALESCE(s.prize_retail_cents, pr2.retail_price_cents))::bigint
          FROM shipments s
          JOIN products pr2 ON pr2.id = s.product_id
          WHERE s.user_id = $1
@@ -187,7 +188,11 @@ export async function settleRevshareForUser(
   const wonValueCents = Number(wonRes.rows[0]?.won_value || 0);
 
   const netLossCents = Math.max(0, spentCents - wonValueCents);
-  const rateBps = Number(aff.revshare_bps);
+  // O teto do revshare é do admin (Configurações): vale mesmo para quem foi cadastrado antes.
+  const { commission_hold_days: holdDays, revshare_max_pct: revshareMaxPct } =
+    await getPlatformSettings(client);
+  const capBps = Math.max(0, Math.min(8000, Math.floor(Number(revshareMaxPct ?? 30) * 100)));
+  const rateBps = Math.min(Number(aff.revshare_bps), capBps);
   const { grossCents, amountCents: commissionCents } = computeRevshareCommission({
     netLossCents,
     revshareBps: rateBps,
@@ -196,7 +201,6 @@ export async function settleRevshareForUser(
 
   let commissionId: string | null = null;
   if (commissionCents > 0) {
-    const { commission_hold_days: holdDays } = await getPlatformSettings(client);
     const ins = await client.query(
       `INSERT INTO referral_commissions (
          beneficiary_user_id, referred_user_id, payment_id, kind,

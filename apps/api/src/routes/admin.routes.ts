@@ -46,6 +46,7 @@ import { getPayoutBlockReason, REDEMPTION_CONSUMING_STATUSES } from "../services
 import { cpfFingerprint } from "../core/public-id.js";
 import { fillLiveSlotsFromQueue, listQueue, nextQueuePosition, repeatAuction } from "../services/auction-queue.service.js";
 import { createTelegramLinkCode, getTelegramStatus, unlinkTelegram } from "../services/telegram.service.js";
+import { collectIntegrityFindings } from "../services/integrity.service.js";
 import {
   buildUsernameFromName,
   hashPassword,
@@ -116,6 +117,46 @@ function sendRuleError(res: import("express").Response, err: unknown): boolean {
   }
   return false;
 }
+
+/**
+ * O revshare de um afiliado/influenciador nunca passa do teto que o próprio admin definiu em
+ * Configurações (`revshare_max_pct`). Devolve a mensagem de erro, ou null se está dentro do teto.
+ */
+async function revshareCapError(
+  revshareBps: number,
+  client?: import("pg").PoolClient
+): Promise<string | null> {
+  const { revshare_max_pct: capPct } = await getPlatformSettings(client);
+  const cap = Math.max(0, Math.min(80, Number(capPct) || 0));
+  if (revshareBps > cap * 100) {
+    const asked = (revshareBps / 100).toLocaleString("pt-BR", { maximumFractionDigits: 2 });
+    return `O revshare de ${asked}% passa do teto de ${cap}% definido em Configurações. Para dar mais, aumente o teto lá antes.`;
+  }
+  return null;
+}
+
+/**
+ * Conferência automática do dinheiro: o que precisa de atenção agora (calculado na hora) e os
+ * últimos avisos já mandados ao Telegram.
+ */
+adminRouter.get("/integrity", async (_req, res) => {
+  const [findings, history] = await Promise.all([
+    collectIntegrityFindings(),
+    pool.query(
+      `SELECT alert_key, kind, message, created_at FROM integrity_alerts
+       ORDER BY created_at DESC LIMIT 30`
+    ),
+  ]);
+  res.json({
+    findings: findings.map((f) => ({ key: f.key, kind: f.kind, title: f.title, text: f.text })),
+    history: history.rows.map((r) => ({
+      key: String(r.alert_key),
+      kind: String(r.kind),
+      message: String(r.message),
+      createdAt: new Date(String(r.created_at)).toISOString(),
+    })),
+  });
+});
 
 adminRouter.get("/overview", async (_req, res) => {
   const [usersRes, liveRes, scheduledRes, finishedRes, revRes, pendingShipRes] =
@@ -1452,7 +1493,7 @@ adminRouter.get("/users/:id", async (req, res) => {
         `SELECT s.*,
                 COALESCE(p.name, p2.name) AS product_name,
                 COALESCE(p.images, p2.images) AS product_images,
-                COALESCE(p.retail_price_cents, p2.retail_price_cents) AS product_retail_price_cents,
+                COALESCE(s.prize_retail_cents, p.retail_price_cents, p2.retail_price_cents) AS product_retail_price_cents,
                 COALESCE(a.price_cents, s.manual_final_price_cents, 0) AS final_price_cents,
                 r.id AS review_id
          FROM shipments s
@@ -1540,6 +1581,7 @@ adminRouter.get("/users/:id", async (req, res) => {
           purchaseMode: String(af.purchase_mode),
           commissionBps: Number(af.commission_bps),
           firstPurchaseBps: Number(af.first_purchase_bps),
+          cpaCents: Number(af.cpa_cents ?? 1000),
           revshareBps: Number(af.revshare_bps),
           isManager: Boolean(af.is_manager),
         }
@@ -2420,6 +2462,7 @@ adminRouter.get("/influencers", async (req, res) => {
               a.code AS affiliate_code,
               a.purchase_mode,
               a.commission_bps,
+              a.cpa_cents,
               a.revshare_bps,
               a.active AS affiliate_active,
               (SELECT COUNT(*)::int FROM users r WHERE r.referred_by_user_id = u.id AND r.deleted_at IS NULL) AS signups,
@@ -2457,6 +2500,7 @@ adminRouter.get("/influencers", async (req, res) => {
         code: String(r.affiliate_code || r.referral_code || ""),
         purchaseMode: String(r.purchase_mode || "cpa"),
         commissionBps: Number(r.commission_bps || 0),
+        cpaCents: Number(r.cpa_cents ?? 1000),
         revshareBps: Number(r.revshare_bps || 0),
         active: Boolean(r.affiliate_active ?? true),
         isBlocked: Boolean(r.is_blocked),
@@ -2478,6 +2522,11 @@ adminRouter.post("/influencers", async (req, res) => {
     return;
   }
   const d = parsed.data;
+  const capError = await revshareCapError(d.revshareBps);
+  if (capError) {
+    res.status(400).json({ error: capError });
+    return;
+  }
 
   try {
     const out = await withTransaction(async (client) => {
@@ -2584,11 +2633,11 @@ adminRouter.post("/influencers", async (req, res) => {
       const affIns = await client.query(
         `INSERT INTO affiliates (
            user_id, code, kind, commission_bps, first_purchase_bps,
-           purchase_mode, revshare_bps, is_manager, active
+           purchase_mode, revshare_bps, is_manager, active, cpa_cents
          )
-         VALUES ($1, $2, 'influencer', $3, 0, 'cpa', $4, FALSE, TRUE)
+         VALUES ($1, $2, 'influencer', $3, 0, 'cpa', $4, FALSE, TRUE, $5)
          RETURNING *`,
-        [userId, code, d.commissionBps, d.revshareBps]
+        [userId, code, d.commissionBps, d.revshareBps, d.cpaCents]
       );
       const affRow = affIns.rows[0];
 
@@ -2632,6 +2681,7 @@ adminRouter.post("/influencers", async (req, res) => {
           kind: "influencer" as const,
           purchaseMode: "cpa" as const,
           commissionBps: Number(affRow.commission_bps || 0),
+          cpaCents: Number(affRow.cpa_cents ?? 1000),
           revshareBps: Number(affRow.revshare_bps || 0),
           active: Boolean(affRow.active),
         },
@@ -2660,7 +2710,8 @@ adminRouter.patch("/influencers/:id", async (req, res) => {
   try {
     const out = await withTransaction(async (client) => {
       const curRes = await client.query(
-        `SELECT u.id, u.is_influencer, a.id AS affiliate_id, a.code, a.commission_bps, a.revshare_bps, a.active
+        `SELECT u.id, u.is_influencer, a.id AS affiliate_id, a.code, a.commission_bps, a.revshare_bps,
+                a.cpa_cents, a.active
          FROM users u
          LEFT JOIN affiliates a ON a.user_id = u.id
          WHERE u.id = $1 AND u.deleted_at IS NULL AND (u.is_influencer = TRUE OR a.kind = 'influencer')
@@ -2674,7 +2725,12 @@ adminRouter.patch("/influencers/:id", async (req, res) => {
       const nextCode = d.code ?? String(cur.code || "");
       const nextCommissionBps = d.commissionBps ?? Number(cur.commission_bps || 0);
       const nextRevshareBps = d.revshareBps ?? Number(cur.revshare_bps || 0);
+      const nextCpaCents = d.cpaCents ?? Number(cur.cpa_cents ?? 1000);
       const nextActive = d.active ?? Boolean(cur.active ?? true);
+      if (d.revshareBps !== undefined && d.revshareBps > Number(cur.revshare_bps || 0)) {
+        const capError = await revshareCapError(d.revshareBps, client);
+        if (capError) throw new AdminRuleError(400, capError);
+      }
 
       if (d.code && d.code !== String(cur.code || "")) {
         const dup = await client.query(
@@ -2688,10 +2744,11 @@ adminRouter.patch("/influencers/:id", async (req, res) => {
 
       const upd = await client.query(
         `UPDATE affiliates
-         SET code = $1, commission_bps = $2, revshare_bps = $3, active = $4, kind = 'influencer'
+         SET code = $1, commission_bps = $2, revshare_bps = $3, active = $4, kind = 'influencer',
+             cpa_cents = $6
          WHERE user_id = $5
          RETURNING *`,
-        [nextCode, nextCommissionBps, nextRevshareBps, nextActive, userId]
+        [nextCode, nextCommissionBps, nextRevshareBps, nextActive, userId, nextCpaCents]
       );
 
       await writeAuditLog(
@@ -2704,12 +2761,14 @@ adminRouter.patch("/influencers/:id", async (req, res) => {
             before: {
               code: String(cur.code || ""),
               commissionBps: Number(cur.commission_bps || 0),
+              cpaCents: Number(cur.cpa_cents ?? 1000),
               revshareBps: Number(cur.revshare_bps || 0),
               active: Boolean(cur.active ?? true),
             },
             after: {
               code: nextCode,
               commissionBps: nextCommissionBps,
+              cpaCents: nextCpaCents,
               revshareBps: nextRevshareBps,
               active: nextActive,
             },
@@ -2729,6 +2788,7 @@ adminRouter.patch("/influencers/:id", async (req, res) => {
               kind: "influencer" as const,
               purchaseMode: String(aff.purchase_mode || "cpa"),
               commissionBps: Number(aff.commission_bps || 0),
+              cpaCents: Number(aff.cpa_cents ?? 1000),
               revshareBps: Number(aff.revshare_bps || 0),
               active: Boolean(aff.active),
             }
@@ -2805,7 +2865,7 @@ adminRouter.get("/shipments", async (req, res) => {
          s.*,
          COALESCE(p.name, p2.name) AS product_name,
          COALESCE(p.images, p2.images) AS product_images,
-         COALESCE(p.retail_price_cents, p2.retail_price_cents) AS product_retail_price_cents,
+         COALESCE(s.prize_retail_cents, p.retail_price_cents, p2.retail_price_cents) AS product_retail_price_cents,
          COALESCE(a.price_cents, s.manual_final_price_cents, 0) AS final_price_cents,
          u.name AS winner_name,
          u.email AS winner_email,
@@ -2918,7 +2978,7 @@ adminRouter.patch("/shipments/:id", async (req, res) => {
        s.*,
     COALESCE(p.name, p2.name) AS product_name,
     COALESCE(p.images, p2.images) AS product_images,
-    COALESCE(p.retail_price_cents, p2.retail_price_cents) AS product_retail_price_cents,
+    COALESCE(s.prize_retail_cents, p.retail_price_cents, p2.retail_price_cents) AS product_retail_price_cents,
     COALESCE(a.price_cents, s.manual_final_price_cents, 0) AS final_price_cents,
     u.name AS winner_name,
     u.email AS winner_email,
@@ -3247,6 +3307,7 @@ adminRouter.get("/affiliates", async (req, res) => {
       commissionBps: Number(r.commission_bps),
       firstPurchaseBps: Number(r.first_purchase_bps),
       purchaseMode: String(r.purchase_mode || "percent"),
+      cpaCents: Number(r.cpa_cents ?? 1000),
       revshareBps: Number(r.revshare_bps || 0),
       isManager: Boolean(r.is_manager),
       clicks: Number(r.clicks || 0),
@@ -3282,10 +3343,16 @@ adminRouter.post("/affiliates", async (req, res) => {
     return;
   }
 
+  const capError = await revshareCapError(d.revshareBps);
+  if (capError) {
+    res.status(400).json({ error: capError });
+    return;
+  }
+
   const ins = await pool.query(
     `INSERT INTO affiliates(user_id, code, commission_bps, first_purchase_bps, is_manager, active,
-                            purchase_mode, revshare_bps)
-     VALUES($1, $2, $3, $4, $5, TRUE, $6, $7)
+                            purchase_mode, revshare_bps, cpa_cents)
+     VALUES($1, $2, $3, $4, $5, TRUE, $6, $7, $8)
      ON CONFLICT(user_id) DO UPDATE SET
        code = EXCLUDED.code,
        commission_bps = EXCLUDED.commission_bps,
@@ -3293,6 +3360,7 @@ adminRouter.post("/affiliates", async (req, res) => {
        is_manager = EXCLUDED.is_manager,
        purchase_mode = EXCLUDED.purchase_mode,
        revshare_bps = EXCLUDED.revshare_bps,
+       cpa_cents = EXCLUDED.cpa_cents,
        active = TRUE
      RETURNING id`,
     [
@@ -3303,6 +3371,7 @@ adminRouter.post("/affiliates", async (req, res) => {
       d.isManager,
       d.purchaseMode,
       d.revshareBps,
+      d.cpaCents,
     ]
   );
 
@@ -3316,6 +3385,7 @@ adminRouter.post("/affiliates", async (req, res) => {
       purchaseMode: d.purchaseMode,
       commissionBps: d.commissionBps,
       firstPurchaseBps: d.firstPurchaseBps,
+      cpaCents: d.cpaCents,
       revshareBps: d.revshareBps,
     },
     requestId: req.requestId,
@@ -3331,7 +3401,8 @@ adminRouter.get("/payouts", async (req, res) => {
   );
   const result = await pool.query(
     `SELECT rr.*, u.name AS user_name, u.email AS user_email,
-            pr.name AS prize_product_name, pr.retail_price_cents AS prize_retail_cents
+            pr.name AS prize_product_name,
+            COALESCE(sh.prize_retail_cents, pr.retail_price_cents) AS prize_retail_cents
      FROM referral_redemptions rr
      JOIN users u ON u.id = rr.user_id
      LEFT JOIN shipments sh ON sh.id = rr.shipment_id
@@ -3684,9 +3755,9 @@ adminRouter.post("/packages", async (req, res) => {
       const ins = await client.query(
         `INSERT INTO bid_packages (
            name, price_cents, paid_tokens, bonus_tokens, highlight, active, sort_order,
-           affiliate_cpa_cents, referral_bonus_tokens, referral_rebuy_points
+           referral_bonus_tokens, referral_rebuy_points
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
          RETURNING *`,
         [
           d.name,
@@ -3696,7 +3767,6 @@ adminRouter.post("/packages", async (req, res) => {
           d.highlight,
           d.active,
           nextOrder,
-          d.affiliateCpaCents,
           d.referralBonusTokens,
           d.referralRebuyPoints,
         ]
@@ -3768,7 +3838,6 @@ adminRouter.delete("/packages/:id", async (req, res) => {
 function mapAdminPackageRow(row: Record<string, unknown>) {
   return {
     ...mapPackageRow(row),
-    affiliateCpaCents: Number(row.affiliate_cpa_cents || 0),
     referralBonusTokens: Number(row.referral_bonus_tokens || 0),
     referralRebuyPoints: Number(row.referral_rebuy_points || 0),
   };
@@ -3871,8 +3940,8 @@ adminRouter.patch("/packages/:id", async (req, res) => {
       const upd = await client.query(
         `UPDATE bid_packages
          SET name = $1, price_cents = $2, paid_tokens = $3, bonus_tokens = $4,
-             highlight = $5, active = $6, affiliate_cpa_cents = $8,
-             referral_bonus_tokens = $9, referral_rebuy_points = $10
+             highlight = $5, active = $6,
+             referral_bonus_tokens = $8, referral_rebuy_points = $9
          WHERE id = $7
          RETURNING *`,
         [
@@ -3883,7 +3952,6 @@ adminRouter.patch("/packages/:id", async (req, res) => {
           d.highlight ?? cur.highlight,
           d.active ?? cur.active,
           pkgId,
-          d.affiliateCpaCents ?? cur.affiliate_cpa_cents,
           d.referralBonusTokens ?? cur.referral_bonus_tokens,
           d.referralRebuyPoints ?? cur.referral_rebuy_points,
         ]

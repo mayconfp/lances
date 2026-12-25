@@ -347,6 +347,7 @@ export interface AdminAffiliateRow {
   commissionBps: number;
   firstPurchaseBps: number;
   purchaseMode?: "percent" | "cpa" | "none";
+  cpaCents?: number;
   revshareBps?: number;
   isManager: boolean;
   signups?: number;
@@ -378,7 +379,7 @@ export interface AdminPayoutRow {
 
 const MODE_LABEL: Record<string, string> = {
   percent: "% da recarga",
-  cpa: "CPA R$ 10 na 1ª recarga",
+  cpa: "CPA fixo na 1ª recarga",
   none: "Nada por recarga (só revshare)",
 };
 
@@ -393,6 +394,12 @@ const PAYOUT_STATUS_LABEL: Record<string, string> = {
 function pctToBps(v: string): number {
   const n = Number(v.replace(",", "."));
   return Number.isFinite(n) ? Math.round(n * 100) : 0;
+}
+
+/** "10" ou "10,50" (reais) → centavos. */
+function reaisToCents(v: string): number {
+  const n = Number(v.replace(/\./g, "").replace(",", "."));
+  return Number.isFinite(n) && n > 0 ? Math.round(n * 100) : 0;
 }
 
 export function AdminAffiliatesTab({
@@ -416,6 +423,7 @@ export function AdminAffiliatesTab({
   const [purchasePct, setPurchasePct] = useState("10");
   const [firstPct, setFirstPct] = useState("15");
   const [revsharePct, setRevsharePct] = useState("0");
+  const [cpaReais, setCpaReais] = useState("10");
   const [isManager, setIsManager] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -435,6 +443,7 @@ export function AdminAffiliatesTab({
           commissionBps: mode === "percent" || mode === "cpa" ? pctToBps(purchasePct) : 0,
           firstPurchaseBps: mode === "percent" ? pctToBps(firstPct) : 0,
           revshareBps: pctToBps(revsharePct),
+          cpaCents: reaisToCents(cpaReais),
           isManager,
         }),
       });
@@ -523,6 +532,7 @@ export function AdminAffiliatesTab({
     setPurchasePct(String(a.commissionBps / 100));
     setFirstPct(String(a.firstPurchaseBps / 100));
     setRevsharePct(String((a.revshareBps || 0) / 100));
+    setCpaReais(String((a.cpaCents ?? 1000) / 100).replace(".", ","));
     setIsManager(a.isManager);
     setFormError(null);
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -568,7 +578,7 @@ export function AdminAffiliatesTab({
             onChange={(e) => setMode(e.target.value as typeof mode)}
             className="input-field"
           >
-            <option value="cpa">CPA: R$ 10,00 fixos na 1ª recarga (+ Revshare nas seguintes)</option>
+            <option value="cpa">CPA: valor fixo na 1ª recarga (+ % ou Revshare nas seguintes)</option>
             <option value="percent">Por recarga: % do valor pago</option>
             <option value="none">Nada por recarga (só Revshare)</option>
           </select>
@@ -589,18 +599,22 @@ export function AdminAffiliatesTab({
           {mode === "cpa" && (
             <>
               <div>
+                <label className="text-xs font-bold text-ink">Valor do CPA na 1ª recarga (R$)</label>
+                <input value={cpaReais} onChange={(e) => setCpaReais(e.target.value)} inputMode="decimal" className="input-field mt-1" />
+              </div>
+              <div>
                 <label className="text-xs font-bold text-ink">% nas recargas seguintes (2ª+)</label>
                 <input value={purchasePct} onChange={(e) => setPurchasePct(e.target.value)} inputMode="decimal" className="input-field mt-1" />
               </div>
               <div className="rounded-xl bg-royal-50 border border-royal/20 p-2.5 text-[11px] text-ink">
-                <strong>CPA R$ 10,00 na 1ª + {purchasePct || 0}% nas seguintes:</strong> a 1ª recarga paga
-                credita exatos <strong>R$ 10,00</strong>; da 2ª em diante paga{" "}
-                <strong>{purchasePct || 0}%</strong> (respeitando travas) e o Revshare desconta esse valor.
+                <strong>CPA {formatBrlFromCents(reaisToCents(cpaReais))} na 1ª + {purchasePct || 0}% nas seguintes:</strong>{" "}
+                a 1ª recarga paga credita <strong>{formatBrlFromCents(reaisToCents(cpaReais))}</strong>; da 2ª em
+                diante paga <strong>{purchasePct || 0}%</strong> (respeitando travas) e o Revshare desconta esse valor.
               </div>
             </>
           )}
           <div>
-            <label className="text-xs font-bold text-ink">% revshare da perda (0 = desligado, máx. 80)</label>
+            <label className="text-xs font-bold text-ink">% revshare da perda (0 = desligado; não passa do teto de Configurações)</label>
             <input value={revsharePct} onChange={(e) => setRevsharePct(e.target.value)} inputMode="decimal" className="input-field mt-1" />
           </div>
           <label className="flex items-center gap-2 text-xs font-bold text-ink">
@@ -620,8 +634,9 @@ export function AdminAffiliatesTab({
             {mode === "cpa" && (
               <ul className="space-y-1.5 leading-relaxed">
                 <li>
-                  • <strong>1ª compra do indicado (ex.: pacote de R$ 20,00):</strong> afiliado recebe exatos{" "}
-                  <strong className="text-success">R$ 10,00</strong> de CPA (sem corte pelo teto de %).
+                  • <strong>1ª compra do indicado (ex.: pacote de R$ 20,00):</strong> afiliado recebe{" "}
+                  <strong className="text-success">{formatBrlFromCents(reaisToCents(cpaReais))}</strong> de CPA (sem
+                  corte pelo teto de %; a compra precisa ter pelo menos a recarga mínima de Configurações).
                 </li>
                 <li>
                   • <strong>2ª compra em diante do mesmo cliente:</strong> afiliado recebe{" "}
@@ -676,24 +691,27 @@ export function AdminAffiliatesTab({
               Como configurar comissões de afiliados e influenciadores? (clique para abrir)
             </summary>
             <p>
-              <strong>1. Como ativar um influenciador (CPA R$ 10 + Revshare):</strong> peça para o parceiro
+              <strong>1. Como ativar um afiliado (CPA + Revshare):</strong> peça para o parceiro
               criar uma conta normal no site. Depois informe o <strong>e-mail</strong> dele acima, escolha um{" "}
               <strong>código</strong> para o link (<code>/cadastro?ref=codigo</code>), selecione{" "}
-              <strong>CPA: R$ 10,00 fixos na 1ª recarga</strong> e defina o <strong>% revshare da perda</strong>{" "}
-              (ex.: <code>25</code> ou <code>30</code>).
+              <strong>CPA: valor fixo na 1ª recarga</strong>, digite o <strong>valor do CPA</strong> (ex.:{" "}
+              <code>10</code> = R$ 10,00) e defina o <strong>% revshare da perda</strong> (ex.: <code>20</code> ou{" "}
+              <code>30</code>; o máximo é o teto que você definiu em Configurações).
             </p>
             <p>
-              <strong>2. Como funciona o CPA de R$ 10,00:</strong> assim que o cliente indicado paga o{" "}
-              <strong>1º pacote de lances</strong> (mesmo o pacote inicial de R$ 20,00), o sistema credita
-              exatos <strong>R$ 10,00</strong> para o afiliado. Da <strong>2ª compra em diante</strong> desse
-              mesmo cliente, nenhum CPA é pago (R$ 0,00).
+              <strong>2. Como funciona o CPA:</strong> assim que o cliente indicado paga o{" "}
+              <strong>1º pacote de lances</strong> (de pelo menos a recarga mínima de Configurações), o sistema
+              credita o <strong>valor do CPA</strong> daquele afiliado (ex.: R$ 10,00). Da{" "}
+              <strong>2ª compra em diante</strong> desse mesmo cliente, nenhum CPA é pago (R$ 0,00).
             </p>
             <p>
               <strong>3. Como funciona o Revshare após a 1ª compra:</strong> nas compras seguintes (2ª, 3ª,
               4ª...), quando o cliente indicado usa todos os lances (saldo pagos + bônus chega a zero), o
               sistema calcula automaticamente <strong>compras do ciclo − valor de loja dos produtos arrematados</strong>{" "}
-              e paga a <strong>% de Revshare</strong> configurada naquele afiliado, sem descontar os R$ 10,00
-              garantidos da 1ª recarga.
+              e paga a <strong>% de Revshare</strong> configurada naquele afiliado, sem descontar o CPA da 1ª
+              recarga. Exemplo: comprou R$ 5.000, ganhou um produto de R$ 2.000 → perda líquida R$ 3.000; com
+              revshare de 30% o afiliado recebe R$ 900 (menos o que já ganhou por recarga nessas compras). Se o
+              valor dos produtos ganhos for maior que o que ele comprou, o revshare é zero.
             </p>
             <p>
               <strong>4. Retenção anti-MED e estorno:</strong> toda comissão (CPA, % ou Revshare) nasce como{" "}
@@ -758,7 +776,7 @@ export function AdminAffiliatesTab({
                           {(a.commissionBps / 100).toFixed(1)}% · 1ª {(a.firstPurchaseBps / 100).toFixed(1)}%
                         </p>
                       )}
-                      {m === "cpa" && <p>1ª recarga: R$ 10,00 (CPA)</p>}
+                      {m === "cpa" && <p>1ª recarga: {formatBrlFromCents(a.cpaCents ?? 1000)} (CPA)</p>}
                       {(a.revshareBps || 0) > 0 && <p>Revshare {((a.revshareBps || 0) / 100).toFixed(1)}%</p>}
                       {m === "none" && !(a.revshareBps || 0) && <p className="text-danger">Sem comissão</p>}
                     </td>
@@ -1167,7 +1185,7 @@ export function AdminSettingsAuditTab({
                 className="input-field mt-1"
               />
               <p className="text-[11px] text-muted mt-1">
-                Vale para comissões em %. O CPA de R$ 10,00 na 1ª recarga e o Revshare continuam valendo.
+                Vale para comissões em % e para o CPA da 1ª recarga. O Revshare continua valendo.
               </p>
             </div>
             <div>
@@ -1186,7 +1204,27 @@ export function AdminSettingsAuditTab({
                 className="input-field mt-1"
               />
               <p className="text-[11px] text-muted mt-1">
-                Limita apenas comissões em % (Indique e Ganhe e afiliados em %). Não reduz o CPA fixo de R$ 10,00 da 1ª recarga.
+                Limita apenas comissões em % por recarga. Não reduz o CPA fixo da 1ª recarga (definido em cada afiliado).
+              </p>
+            </div>
+            <div>
+              <label className="text-xs font-bold text-ink">Teto do revshare (% da perda líquida do indicado)</label>
+              <input
+                type="number"
+                min={0}
+                max={80}
+                value={draft.revshare_max_pct ?? 30}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    revshare_max_pct: Math.min(80, Math.max(0, Number(e.target.value) || 0)),
+                  })
+                }
+                className="input-field mt-1"
+              />
+              <p className="text-[11px] text-muted mt-1">
+                Ninguém recebe revshare acima deste %, nem quem foi cadastrado antes. Ex.: 30 = no máximo R$ 300 de
+                cada R$ 1.000 que o indicado perdeu (compras menos produtos ganhos).
               </p>
             </div>
           </div>

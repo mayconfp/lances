@@ -81,7 +81,7 @@ export function createMeRouter(limiter: SlidingWindowRateLimiter) {
            s.*,
            COALESCE(p.name, p2.name) AS product_name,
            COALESCE(p.images, p2.images) AS product_images,
-           COALESCE(p.retail_price_cents, p2.retail_price_cents) AS product_retail_price_cents,
+           COALESCE(s.prize_retail_cents, p.retail_price_cents, p2.retail_price_cents) AS product_retail_price_cents,
            COALESCE(a.price_cents, s.manual_final_price_cents, 0) AS final_price_cents,
            r.id AS review_id,
            dv.status AS delivery_video_status
@@ -424,7 +424,8 @@ export function createMeRouter(limiter: SlidingWindowRateLimiter) {
     try {
       const out = await withTransaction(async (client) => {
         const sRes = await client.query(
-          `SELECT s.id, s.user_id, s.status, s.delivery_choice, p.retail_price_cents, p.name AS product_name
+          `SELECT s.id, s.user_id, s.status, s.delivery_choice, p.name AS product_name,
+                  COALESCE(s.prize_retail_cents, p.retail_price_cents) AS retail_price_cents
            FROM shipments s
            JOIN auctions a ON a.id = s.auction_id
            JOIN products p ON p.id = a.product_id
@@ -437,6 +438,7 @@ export function createMeRouter(limiter: SlidingWindowRateLimiter) {
         if (s.delivery_choice !== "cash" || s.status !== "cash_pending") {
           return { status: 409, error: "Este arremate não está aguardando o pagamento em dinheiro." };
         }
+        // Preço de loja guardado no arremate: editar o produto depois não muda o prêmio.
         const { prize_cash_fee_pct: feePct } = await getPlatformSettings(client);
         const pct = Math.min(90, Math.max(0, Number(feePct) || 0));
         const amountCents = Math.floor((Number(s.retail_price_cents) * (100 - pct)) / 100);

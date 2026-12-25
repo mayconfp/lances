@@ -642,9 +642,9 @@ async function finalizeAuction(
           await client.query(
             `INSERT INTO shipments (
                auction_id, source, product_id, user_id, status, address_snapshot,
-               is_manual, manual_final_price_cents, manual_notes, won_at
+               is_manual, manual_final_price_cents, manual_notes, won_at, prize_retail_cents
              )
-             VALUES ($1, 'auction_win', $2, $3, 'preparing', $4, TRUE, $5, $6, NOW())
+             VALUES ($1, 'auction_win', $2, $3, 'preparing', $4, TRUE, $5, $6, NOW(), $7)
              ON CONFLICT (auction_id) DO NOTHING`,
             [
               auctionId,
@@ -653,18 +653,21 @@ async function finalizeAuction(
               addrSnapshot ? JSON.stringify(addrSnapshot) : null,
               Number(a.price_cents || 0),
               "Vitória em disputa com conta influenciador (sem consumo de estoque / envio físico real — validar com admin)",
+              Number(a.retail_price_cents || 0),
             ]
           );
         } else {
+          // Guarda o preço de loja do momento do arremate (base do prêmio em dinheiro).
           await client.query(
-            `INSERT INTO shipments (auction_id, source, product_id, user_id, status, address_snapshot)
-             VALUES ($1, 'auction_win', $2, $3, 'awaiting_payment', $4)
+            `INSERT INTO shipments (auction_id, source, product_id, user_id, status, address_snapshot, prize_retail_cents)
+             VALUES ($1, 'auction_win', $2, $3, 'awaiting_payment', $4, $5)
              ON CONFLICT (auction_id) DO NOTHING`,
             [
               auctionId,
               a.product_id,
               winnerId,
               addrSnapshot ? JSON.stringify(addrSnapshot) : null,
+              Number(a.retail_price_cents || 0),
             ]
           );
         }

@@ -41,6 +41,7 @@ import {
   AdminSettingsAuditTab,
 } from "@/components/admin/AdminExtraTabs";
 import { AdminGatewaysTab } from "@/components/admin/AdminGatewaysTab";
+import { AdminIntegrityCard } from "@/components/admin/AdminIntegrityCard";
 import { AdminInfluencersTab } from "@/components/admin/AdminInfluencersTab";
 import { AdminProductsTab } from "@/components/admin/AdminProductsTab";
 import { AdminShipmentsTab } from "@/components/admin/AdminShipmentsTab";
@@ -240,6 +241,8 @@ export default function AdminPage() {
       </div>
 
       {tab === "overview" && overview && (
+        <div className="space-y-4">
+        <AdminIntegrityCard />
         <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
           {[
             { label: "Receita líquida confirmada", value: formatBrlFromCents(overview.revenueCents), cls: "text-success" },
@@ -256,6 +259,7 @@ export default function AdminPage() {
               <p className="text-xs font-semibold text-muted mt-1">{k.label}</p>
             </div>
           ))}
+        </div>
         </div>
       )}
 

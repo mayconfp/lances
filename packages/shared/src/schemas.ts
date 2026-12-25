@@ -339,12 +339,14 @@ export const adminCreateAffiliateSchema = z
       .max(32)
       .regex(/^[a-zA-Z0-9_-]+$/, "Use apenas letras, números, - ou _"),
     /**
-     * Por recarga: percent = % do valor pago; cpa = valor fixo do pacote comprado;
-     * none = nada. Revshare (% da perda líquida) é independente: 0 = desligado.
+     * Por recarga: percent = % do valor pago; cpa = valor fixo (cpaCents) na 1ª recarga do
+     * indicado; none = nada. Revshare (% da perda líquida) é independente: 0 = desligado.
      */
     purchaseMode: z.enum(AFFILIATE_PURCHASE_MODES).default("percent"),
     commissionBps: z.number().int().min(0).max(5000).default(1000),
     firstPurchaseBps: z.number().int().min(0).max(5000).default(1500),
+    /** Valor fixo do CPA (1ª recarga do indicado), em centavos. O admin define. */
+    cpaCents: z.number().int().min(0).max(100_000).default(1000),
     revshareBps: z.number().int().min(0).max(8000).default(0),
     isManager: z.boolean().default(false),
   })
@@ -406,8 +408,6 @@ export const adminCreatePackageSchema = z
     bonusTokens: z.number().int().min(0).max(100_000).default(0),
     highlight: z.boolean().default(false),
     active: z.boolean().default(true),
-    /** Valor fixo legado por pacote (em modo CPA atual vale a regra de R$ 10 na 1ª recarga). */
-    affiliateCpaCents: z.number().int().min(0).max(1_000_000).default(0),
     /** Lances bônus creditados ao afiliado comum na 1ª recarga paga do amigo neste pacote. */
     referralBonusTokens: z.number().int().min(0).max(10_000).default(0),
     /** Pontos de recompra creditados ao afiliado comum na 1ª recarga paga do amigo neste pacote. */
@@ -434,7 +434,6 @@ export const adminUpdatePackageSchema = z
     highlight: z.boolean().optional(),
     active: z.boolean().optional(),
     /** Valor fixo pago ao afiliado em modo CPA quando o indicado compra este pacote. */
-    affiliateCpaCents: z.number().int().min(0).max(1_000_000).optional(),
     /** Lances bônus creditados ao afiliado comum na 1ª recarga paga do amigo neste pacote. */
     referralBonusTokens: z.number().int().min(0).max(10_000).optional(),
     /** Pontos de recompra creditados ao afiliado comum na 1ª recarga paga do amigo neste pacote. */
@@ -453,6 +452,7 @@ export const adminUpdateSettingsSchema = z
     commission_hold_days: z.number().int().min(0).max(90).optional(),
     commission_min_purchase_cents: z.number().int().min(0).max(10_000_000).optional(),
     commission_max_pct_of_purchase: z.number().int().min(0).max(80).optional(),
+    revshare_max_pct: z.number().int().min(0).max(80).optional(),
     site_theme: z.enum(SITE_THEME_IDS).optional(),
     company_legal_name: z.string().trim().max(160).optional(),
     /** CNPJ com ou sem pontuação; vazio = não exibir. */
@@ -523,6 +523,8 @@ export const adminCreateInfluencerSchema = z
     courtesyTokens: z.number().int().min(0).max(1_000_000).default(0),
     rebuyPoints: z.number().int().min(0).max(10_000_000).default(0),
     commissionBps: z.number().int().min(0).max(5000).default(0),
+    /** Valor fixo do CPA (1ª recarga do indicado), em centavos. */
+    cpaCents: z.number().int().min(0).max(100_000).default(1000),
     revshareBps: z.number().int().min(0).max(8000).default(0),
   })
   .strict();
@@ -530,6 +532,7 @@ export const adminCreateInfluencerSchema = z
 export const adminUpdateInfluencerSchema = z
   .object({
     commissionBps: z.number().int().min(0).max(5000).optional(),
+    cpaCents: z.number().int().min(0).max(100_000).optional(),
     revshareBps: z.number().int().min(0).max(8000).optional(),
     active: z.boolean().optional(),
     code: z

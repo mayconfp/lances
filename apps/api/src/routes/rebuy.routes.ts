@@ -222,14 +222,15 @@ rebuyRouter.post("/store/:id", requireAuth, async (req, res) => {
     );
     const hasAddress = Boolean(addrRes.rowCount && addrRes.rowCount > 0);
     const shipRes = await client.query(
-      `INSERT INTO shipments (auction_id, source, product_id, user_id, status, address_snapshot)
-       VALUES (NULL, 'rebuy_store', $1, $2, $3, $4)
+      `INSERT INTO shipments (auction_id, source, product_id, user_id, status, address_snapshot, prize_retail_cents)
+       VALUES (NULL, 'rebuy_store', $1, $2, $3, $4, $5)
        RETURNING id`,
       [
         productId,
         req.user!.id,
         hasAddress ? "preparing" : "awaiting_address",
         hasAddress ? JSON.stringify(addrRes.rows[0]) : null,
+        Number(p.retail_price_cents || 0),
       ]
     );
 

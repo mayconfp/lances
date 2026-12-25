@@ -14,6 +14,8 @@ const DEFAULT_SETTINGS: PlatformSettingsDto = {
   commission_hold_days: 7,
   commission_min_purchase_cents: 2000,
   commission_max_pct_of_purchase: 30,
+  // Teto do revshare que o admin permite dar a um afiliado/influenciador (% da perda líquida).
+  revshare_max_pct: 30,
   site_theme: "emerald-stone",
   company_legal_name: "",
   company_cnpj: "",
