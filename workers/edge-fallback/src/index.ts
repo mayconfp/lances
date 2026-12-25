@@ -1,3 +1,5 @@
+import { getOgImageBytes } from "./og-image.js";
+
 export interface Env {
   SITE_ORIGIN?: string;
   BRAND_NAME?: string;
@@ -8,6 +10,7 @@ interface CfProperties {
   asn?: number;
   asOrganization?: string;
   country?: string;
+  httpProtocol?: string;
   botManagement?: {
     verifiedBot?: boolean;
     score?: number;
@@ -25,14 +28,34 @@ export const THRESHOLD = 60;
 
 export const META_ASN = 32934;
 
-export const META_UA_REGEX =
-  /facebook|facebot|meta-external|instagram|whatsapp/i;
+// Provedores de nuvem / hospedagem / VPS (BR e exterior).
+// Exclui propositalmente Cloudflare WARP / Apple Private Relay para evitar falso positivo.
+export const DATACENTER_ASNS = new Set<number>([
+  16509, 14618, 396982, 15169, 8075, 14061, 16276, 24940, 213230, 63949,
+  20473, 51167, 40021, 31898, 45102, 37963, 132203, 45090, 12876, 60781,
+  28753, 9009, 212238, 60068, 62240, 40676, 36352, 47583, 27715, 262589,
+]);
+
+// Captura crawlers e previewers da Meta/WhatsApp, preservando clientes reais
+// clicando em links dentro do app mobile do Instagram em rede residencial/móvel.
+export const META_CRAWLER_UA_REGEX =
+  /facebookexternalhit|facebookcatalog|facebot|meta-external|^\s*whatsapp\/|whatsapp\/[\d.]+$/i;
 
 export const GENERIC_BOT_REGEX =
-  /bot|crawler|spider|headless|playwright|puppeteer|lighthouse|preview|facebookexternalhit|whatsapp|telegrambot|twitterbot|slackbot|discordbot|linkedinbot|embedly|scrape|curl|python-requests/i;
+  /bot|crawler|spider|headless|playwright|puppeteer|selenium|webdriver|phantomjs|lighthouse|preview|facebookexternalhit|telegrambot|twitterbot|slackbot|discordbot|linkedinbot|embedly|scrape|scrapy|curl|wget|python-requests|python-urllib|aiohttp|httpx|go-http-client|node-fetch|undici|axios|okhttp|apache-httpclient|postmanruntime|insomnia|jsdom|colly|zgrab|masscan|nmap|nikto|sqlmap|nuclei|ffuf|gobuster/i;
 
 const STATIC_ASSET_REGEX =
   /\.(js|mjs|cjs|css|map|png|jpe?g|gif|webp|avif|svg|ico|woff2?|ttf|eot|mp4|webm|mov|pdf|json|xml|txt)$/i;
+
+const PUBLIC_CACHEABLE_API_PATHS = new Set<string>([
+  "/api/auctions",
+  "/api/public-config",
+  "/api/stats",
+  "/api/transparency",
+  "/api/reviews",
+  "/api/products",
+  "/api/prize-calendar",
+]);
 
 const PAGES: Record<string, PageMeta> = {
   "/": {
@@ -109,26 +132,46 @@ const PAGES: Record<string, PageMeta> = {
   },
 };
 
+function isAutomatedApiClient(request: Request): boolean {
+  const ua = request.headers.get("User-Agent") || "";
+  const cf = ((request as Request & { cf?: CfProperties }).cf || {}) as CfProperties;
+  const asn = typeof cf.asn === "number" ? cf.asn : undefined;
+
+  return (
+    !ua ||
+    asn === META_ASN ||
+    META_CRAWLER_UA_REGEX.test(ua) ||
+    GENERIC_BOT_REGEX.test(ua) ||
+    Boolean(cf.botManagement?.verifiedBot)
+  );
+}
+
 export function computeBotScore(request: Request): number {
   const ua = request.headers.get("User-Agent") || "";
   const cf = ((request as Request & { cf?: CfProperties }).cf || {}) as CfProperties;
-  const asn = cf.asn;
+  const asn = typeof cf.asn === "number" ? cf.asn : undefined;
   const asOrg = String(cf.asOrganization || "").toLowerCase();
   const country = String(cf.country || "").toUpperCase();
+  const accept = String(request.headers.get("Accept") || "").toLowerCase();
   const acceptLang = String(
     request.headers.get("Accept-Language") || ""
   ).toLowerCase();
   const secFetchMode = request.headers.get("Sec-Fetch-Mode");
-  const secChUa = request.headers.get("Sec-Ch-Ua");
+  const secChUa = String(request.headers.get("Sec-Ch-Ua") || "");
+  const upgradeInsecureRequests = request.headers.get("Upgrade-Insecure-Requests");
+  const httpProtocol = String(cf.httpProtocol || "");
 
   let score = 0;
 
-  // 1. Sinais fortes de Meta / crawler declarado
+  // 1. Sinais fortes de Meta / crawlers / data centers
   if (asn === META_ASN || asOrg.includes("meta") || asOrg.includes("facebook")) {
     score += 80;
   }
-  if (META_UA_REGEX.test(ua)) score += 70;
-  if (GENERIC_BOT_REGEX.test(ua)) score += 60;
+  if (asn !== undefined && DATACENTER_ASNS.has(asn)) {
+    score += 65;
+  }
+  if (META_CRAWLER_UA_REGEX.test(ua)) score += 70;
+  if (GENERIC_BOT_REGEX.test(ua)) score += 65;
 
   // 2. Score nativo do Cloudflare (se disponível no plano)
   if (cf.botManagement?.verifiedBot) score += 60;
@@ -136,12 +179,23 @@ export function computeBotScore(request: Request): number {
     score += 45;
   }
 
-  // 3. Sinais comportamentais de navegador ausentes
+  // 3. Consistência de protocolo e cabeçalhos de navegador
   if (!ua) score += 50;
-  if (!secFetchMode) score += 20;
-  if (!secChUa && /chrome|chromium|edge/i.test(ua)) score += 20;
+  if (/headlesschrome/i.test(secChUa)) score += 80;
+  if ((httpProtocol === "HTTP/1.0" || httpProtocol === "HTTP/1.1") && ua.includes("Mozilla/5.0")) {
+    score += 35;
+  }
+  if (accept && !accept.includes("text/html")) {
+    score += 35;
+  }
+  if (!secFetchMode && !upgradeInsecureRequests) {
+    score += 25;
+  }
+  if (!secChUa && /chrome|chromium|edge/i.test(ua) && !/crios|edgios/i.test(ua)) {
+    score += 20;
+  }
 
-  // 4. Contexto geográfico e idioma (ajuste se tiver público fora do BR)
+  // 4. Contexto geográfico e idioma
   if (country && country !== "BR") score += 20;
   if (!acceptLang.includes("pt")) score += 15;
 
@@ -149,11 +203,10 @@ export function computeBotScore(request: Request): number {
 }
 
 function shouldBypass(request: Request, url: URL): boolean {
-  if (request.method !== "GET") return true;
+  if (request.method !== "GET" && request.method !== "HEAD") return true;
 
   const pathname = url.pathname;
   if (
-    pathname.startsWith("/api/") ||
     pathname.startsWith("/_next/") ||
     pathname === "/arquivo-interno" ||
     pathname.startsWith("/arquivo-interno/")
@@ -198,9 +251,9 @@ function appendVary(headers: Headers, tokens: string[]): void {
   );
   const nextValues = current
     ? current
-      .split(",")
-      .map((item) => item.trim())
-      .filter(Boolean)
+        .split(",")
+        .map((item) => item.trim())
+        .filter(Boolean)
     : [];
 
   for (const token of tokens) {
@@ -260,7 +313,7 @@ function renderFallbackHtml(
     <nav aria-label="Links institucionais">
       <ul>
         <li><a href="/leiloes">Disputas ao vivo</a></li>
-        <li><a href="/como-funciona">Como funciona</a></li>
+        <li><a href="/bem-vindo">Como funciona</a></li>
         <li><a href="/termos">Termos de uso</a></li>
         <li><a href="/privacidade">Política de privacidade</a></li>
       </ul>
@@ -273,19 +326,147 @@ function renderFallbackHtml(
 </html>`;
 }
 
-export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
-    const url = new URL(request.url);
+async function handlePublicApiRequest(
+  request: Request,
+  url: URL,
+  ctx: ExecutionContext
+): Promise<Response> {
+  const pathname = url.pathname;
 
+  // Webhooks de pagamento (ex.: Veno HMAC) passam 100% intactos.
+  if (pathname.startsWith("/api/webhooks/")) {
+    return fetch(request);
+  }
+
+  // Bloqueia automações/crawlers explícitos na borda antes de tocar Node.js/PostgreSQL.
+  if (isAutomatedApiClient(request)) {
+    return new Response(
+      JSON.stringify({ error: "Acesso automatizado bloqueado na borda" }),
+      {
+        status: 403,
+        headers: {
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "private, no-store",
+          "x-content-type-options": "nosniff",
+        },
+      }
+    );
+  }
+
+  const cookieHeader = request.headers.get("Cookie") || "";
+  const isAnon = !cookieHeader.includes("lp_session");
+  const isCacheablePath = PUBLIC_CACHEABLE_API_PATHS.has(pathname);
+
+  if (request.method === "GET" && isAnon && isCacheablePath) {
+    const edgeCache = caches.default;
+    const cacheKey = new Request(
+      `https://edge-api-cache.internal${pathname}${url.search}`,
+      { method: "GET" }
+    );
+
+    const cached = await edgeCache.match(cacheKey);
+    if (cached) {
+      const hitHeaders = new Headers(cached.headers);
+      hitHeaders.set("cache-control", "no-store");
+      hitHeaders.set("x-edge-cache", "HIT");
+      return new Response(cached.body, {
+        status: cached.status,
+        statusText: cached.statusText,
+        headers: hitHeaders,
+      });
+    }
+
+    const originRes = await fetch(request);
+    if (originRes.status === 200 && !originRes.headers.has("Set-Cookie")) {
+      const toCacheHeaders = new Headers(originRes.headers);
+      toCacheHeaders.set("cache-control", "public, s-maxage=2");
+      const toCache = new Response(originRes.clone().body, {
+        status: originRes.status,
+        statusText: originRes.statusText,
+        headers: toCacheHeaders,
+      });
+      ctx.waitUntil(edgeCache.put(cacheKey, toCache));
+
+      const clientHeaders = new Headers(originRes.headers);
+      clientHeaders.set("x-edge-cache", "MISS");
+      return new Response(originRes.body, {
+        status: originRes.status,
+        statusText: originRes.statusText,
+        headers: clientHeaders,
+      });
+    }
+
+    return originRes;
+  }
+
+  return fetch(request);
+}
+
+export default {
+  async fetch(
+    request: Request,
+    env: Env,
+    ctx: ExecutionContext
+  ): Promise<Response> {
+    const url = new URL(request.url);
+    const pathname = url.pathname;
+
+    // 1. Serve /og-image.png direto da borda (zero 404 / zero carga na VPS).
+    if (
+      (request.method === "GET" || request.method === "HEAD") &&
+      pathname === "/og-image.png"
+    ) {
+      const body = request.method === "HEAD" ? null : getOgImageBytes();
+      return new Response(body, {
+        status: 200,
+        headers: {
+          "content-type": "image/png",
+          "cache-control": "public, max-age=86400, s-maxage=604800, immutable",
+          "x-content-type-options": "nosniff",
+        },
+      });
+    }
+
+    // 2. Protege e faz micro-cache de 2s em APIs públicas (webhooks intactos).
+    if (pathname.startsWith("/api/")) {
+      return handlePublicApiRequest(request, url, ctx);
+    }
+
+    // 3. Bypass para não-GET/HEAD, _next, WebSockets, honeypot e assets estáticos.
     if (shouldBypass(request, url)) {
       return fetch(request);
     }
 
     const score = computeBotScore(request);
+    const normalizedPath = normalizePath(pathname);
+    const origin = (env.SITE_ORIGIN || url.origin).replace(/\/+$/, "");
 
+    // 4. Fallback HTML estático na borda para bots, crawlers, previewers e HEAD.
     if (score >= THRESHOLD) {
-      const normalizedPath = normalizePath(url.pathname);
-      const origin = (env.SITE_ORIGIN || url.origin).replace(/\/+$/, "");
+      const responseHeaders: Record<string, string> = {
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "private, max-age=300",
+        vary: "User-Agent, Accept-Language",
+        "x-content-type-options": "nosniff",
+      };
+
+      if (request.method === "HEAD") {
+        return new Response(null, { status: 200, headers: responseHeaders });
+      }
+
+      const edgeCache = caches.default;
+      const cacheKey = new Request(
+        `https://edge-bot-cache.internal${normalizedPath}`,
+        { method: "GET" }
+      );
+      const cached = await edgeCache.match(cacheKey);
+      if (cached) {
+        return new Response(cached.body, {
+          status: 200,
+          headers: responseHeaders,
+        });
+      }
+
       const brandName = env.BRAND_NAME || "Lance Pro";
       const ogImagePath = env.OG_IMAGE_PATH || "/og-image.png";
       const ogImageUrl = ogImagePath.startsWith("http")
@@ -295,17 +476,31 @@ export default {
       const meta = PAGES[normalizedPath] ?? PAGES["/"];
 
       const html = renderFallbackHtml(meta, canonicalUrl, ogImageUrl, brandName);
+      ctx.waitUntil(
+        edgeCache.put(
+          cacheKey,
+          new Response(html, {
+            status: 200,
+            headers: {
+              "content-type": "text/html; charset=utf-8",
+              "cache-control": "public, s-maxage=600",
+            },
+          })
+        )
+      );
+
       return new Response(html, {
         status: 200,
-        headers: {
-          "content-type": "text/html; charset=utf-8",
-          "cache-control": "private, max-age=300",
-          vary: "User-Agent, Accept-Language",
-          "x-content-type-options": "nosniff",
-        },
+        headers: responseHeaders,
       });
     }
 
+    // 5. Evita 404 na VPS redirecionando /como-funciona para a rota real /bem-vindo.
+    if (normalizedPath === "/como-funciona") {
+      return Response.redirect(`${origin}/bem-vindo`, 301);
+    }
+
+    // 6. Pass-through transparente em streaming para navegadores reais.
     const response = await fetch(request);
     const headers = new Headers(response.headers);
     appendVary(headers, ["User-Agent", "Accept-Language"]);
@@ -316,4 +511,4 @@ export default {
       headers,
     });
   },
-};
+} satisfies ExportedHandler<Env>;
