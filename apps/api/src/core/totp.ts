@@ -75,25 +75,37 @@ export function generateTotpCode(secretBase32: string, timeMs = Date.now()): str
   return hotpAtCounter(secretBase32, counter);
 }
 
+/** Devolve o passo de tempo (contador) do código aceito, ou null se o código não vale. */
+export function matchTotpCounter(
+  secretBase32: string,
+  rawCode: string,
+  windowSteps = 1,
+  timeMs = Date.now()
+): number | null {
+  const code = String(rawCode || "").replace(/\D/g, "");
+  if (code.length !== TOTP_DIGITS) return null;
+  const givenBuf = Buffer.from(code, "utf8");
+  const baseCounter = Math.floor(timeMs / 1000 / TOTP_STEP_SECONDS);
+
+  let matched: number | null = null;
+  for (let delta = -windowSteps; delta <= windowSteps; delta++) {
+    const candidate = hotpAtCounter(secretBase32, baseCounter + delta);
+    const candBuf = Buffer.from(candidate, "utf8");
+    // Sem sair do laço cedo: o tempo de resposta não indica qual janela bateu.
+    if (givenBuf.length === candBuf.length && crypto.timingSafeEqual(givenBuf, candBuf)) {
+      if (matched === null) matched = baseCounter + delta;
+    }
+  }
+  return matched;
+}
+
 export function verifyTotpCode(
   secretBase32: string,
   rawCode: string,
   windowSteps = 1,
   timeMs = Date.now()
 ): boolean {
-  const code = String(rawCode || "").replace(/\D/g, "");
-  if (code.length !== TOTP_DIGITS) return false;
-  const givenBuf = Buffer.from(code, "utf8");
-  const baseCounter = Math.floor(timeMs / 1000 / TOTP_STEP_SECONDS);
-
-  for (let delta = -windowSteps; delta <= windowSteps; delta++) {
-    const candidate = hotpAtCounter(secretBase32, baseCounter + delta);
-    const candBuf = Buffer.from(candidate, "utf8");
-    if (givenBuf.length === candBuf.length && crypto.timingSafeEqual(givenBuf, candBuf)) {
-      return true;
-    }
-  }
-  return false;
+  return matchTotpCounter(secretBase32, rawCode, windowSteps, timeMs) !== null;
 }
 
 export function buildOtpAuthUri(

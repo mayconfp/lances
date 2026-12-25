@@ -49,6 +49,7 @@ import { AdminUsersTab } from "@/components/admin/AdminUsersTab";
 import { apiFetch } from "@/lib/api";
 import { usePagedList } from "@/lib/usePagedList";
 import { AdminPager } from "@/components/admin/AdminPager";
+import { AdminSecurity2faCard } from "@/components/admin/AdminSecurity2faCard";
 import { useAuth } from "@/lib/auth-context";
 
 type AdminTab =
@@ -74,7 +75,56 @@ interface AdminOverview {
   presence: { online: number; onAuction: number };
 }
 
+/**
+ * Porta do painel: quando o servidor exige a verificação em duas etapas e ela ainda não foi
+ * ligada, o admin só vê a configuração dela (todas as outras rotas do painel respondem 403).
+ */
 export default function AdminPage() {
+  const { user, loading: authLoading, refreshUser } = useAuth();
+  const [gate, setGate] = useState<"checking" | "setup" | "ok">("checking");
+
+  useEffect(() => {
+    if (authLoading) return;
+    if (!user || user.role !== "admin" || user.twoFactorEnabled) {
+      setGate("ok");
+      return;
+    }
+    apiFetch<{ enabled: boolean; required?: boolean }>("/api/admin/security/2fa")
+      .then((s) => setGate(s.required && !s.enabled ? "setup" : "ok"))
+      .catch(() => setGate("ok"));
+  }, [user, authLoading]);
+
+  if (gate === "checking") {
+    return (
+      <div className="py-16 text-center text-muted flex items-center justify-center gap-2">
+        <Loader2 className="w-5 h-5 animate-spin" />
+        Carregando painel Admin…
+      </div>
+    );
+  }
+  if (gate === "setup") {
+    return (
+      <div className="py-10 max-w-2xl mx-auto space-y-4">
+        <div className="card p-5 bg-warning-50 border-amber-300">
+          <p className="font-bold text-ink">Antes de usar o painel, ligue a verificação em duas etapas.</p>
+          <p className="text-sm text-muted mt-1">
+            Ela protege o dinheiro da plataforma: mesmo que alguém descubra a sua senha, não entra sem o
+            código do seu celular. Leva 1 minuto: instale o Google Authenticator (ou Authy), toque em
+            “Configurar”, leia o QR Code e confirme com a senha e o código.
+          </p>
+        </div>
+        <AdminSecurity2faCard
+          onEnabled={() => {
+            void refreshUser().finally(() => setGate("ok"));
+          }}
+        />
+      </div>
+    );
+  }
+  return <AdminPanel />;
+}
+
+function AdminPanel() {
   const router = useRouter();
   const { user, loading: authLoading } = useAuth();
   const [tab, setTab] = useState<AdminTab>("overview");

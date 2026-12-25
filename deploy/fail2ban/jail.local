@@ -1,4 +1,7 @@
 # /etc/fail2ban/jail.local
+# Atrás da Cloudflare, banir no firewall (ufw) não funciona: toda conexão chega de um IP da
+# Cloudflare. O ban é feito no nginx interno, que já enxerga o IP real do visitante
+# (arquivo /etc/nginx/lances-bloqueados.conf, ação "nginx-bloqueio").
 [DEFAULT]
 bantime  = 1h
 findtime = 10m
@@ -9,24 +12,34 @@ ignoreip = 127.0.0.1/8 ::1
 
 [sshd]
 enabled  = true
-port     = 2222
 maxretry = 3
 bantime  = 24h
 
-# Quem estoura o limite do Nginx várias vezes (429) fica bloqueado
+# Quem estoura o limite do nginx várias vezes (429)
 [nginx-limit-req]
 enabled  = true
-port     = http,https
 logpath  = /var/log/nginx/error.log
+action   = nginx-bloqueio
 maxretry = 10
 findtime = 2m
-bantime  = 2h
+bantime  = 1h
 
-# Varredura de caminhos (404/444 em massa)
-[nginx-botsearch]
+# Robôs barrados pelo User-Agent (scanners, raspadores, robôs de IA)
+[lances-robos]
 enabled  = true
-port     = http,https
-logpath  = /var/log/nginx/access.log
-maxretry = 20
-findtime = 1m
+filter   = lances-robos
+logpath  = /var/log/nginx/lances-real.log
+action   = nginx-bloqueio
+maxretry = 3
+findtime = 10m
+bantime  = 24h
+
+# Varredura de caminhos (muitos 404 em pouco tempo)
+[lances-varredura]
+enabled  = true
+filter   = lances-varredura
+logpath  = /var/log/nginx/lances-real.log
+action   = nginx-bloqueio
+maxretry = 30
+findtime = 2m
 bantime  = 6h

@@ -3,7 +3,7 @@ import { Router } from "express";
 import type { SlidingWindowRateLimiter } from "../core/rate-limit.js";
 import { createRateLimitMiddleware } from "../core/rate-limit.js";
 import { badRequest } from "../core/errors.js";
-import { requireAuth } from "../middleware/auth.js";
+import { isVerifiedAdmin, requireAuth } from "../middleware/auth.js";
 import { completeUpload, createPresignedUpload } from "../services/media.service.js";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -32,7 +32,7 @@ export function createUploadRouter(limiter: SlidingWindowRateLimiter) {
     }
     const out = await createPresignedUpload({
       userId: req.user!.id,
-      isAdmin: req.user!.role === "admin",
+      isAdmin: isVerifiedAdmin(req.user),
       ...parsed.data,
     });
     res.status(201).json(out);

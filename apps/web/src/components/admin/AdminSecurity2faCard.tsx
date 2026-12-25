@@ -15,7 +15,7 @@ interface TwoFaSetup {
   qrDataUrl: string;
 }
 
-export function AdminSecurity2faCard() {
+export function AdminSecurity2faCard({ onEnabled }: { onEnabled?: () => void } = {}) {
   const [status, setStatus] = useState<TwoFaStatus | null>(null);
   const [setup, setSetup] = useState<TwoFaSetup | null>(null);
   const [password, setPassword] = useState("");
@@ -71,6 +71,7 @@ export function AdminSecurity2faCard() {
       setCode("");
       setMessage("2FA ativado! A partir do próximo login o código de 6 dígitos será exigido.");
       await loadStatus();
+      onEnabled?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Código ou senha inválidos");
     } finally {

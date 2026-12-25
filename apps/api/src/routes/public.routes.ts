@@ -6,6 +6,7 @@ import {
 import { Router } from "express";
 import { config } from "../config.js";
 import { publicUserKey } from "../core/public-id.js";
+import { isTurnstileEnabled } from "../core/turnstile.js";
 import { pool } from "../db/pool.js";
 import { optionalAuth } from "../middleware/auth.js";
 import {
@@ -20,11 +21,16 @@ export const publicRouter = Router();
 
 publicRouter.get("/health", async (_req, res) => {
   await pool.query("SELECT 1");
+  // Em produção só diz se está no ar: nada sobre pagamento, intermediário ou modo de teste.
+  if (config.isProduction) {
+    res.json({ ok: true });
+    return;
+  }
   res.json({
     ok: true,
     realMoney: config.paymentProvider !== "mock",
     demoMode: config.devPayments,
-    ...(!config.isProduction ? { provider: config.paymentProvider } : {}),
+    provider: config.paymentProvider,
   });
 });
 
@@ -42,6 +48,8 @@ publicRouter.get("/public-config", async (_req, res) => {
       cnpj: settings.company_cnpj || null,
     },
     pixels: { ga4: null, meta: null, tiktok: null },
+    // Chave pública da caixinha anti-robô (só aparece quando a verificação está ligada).
+    turnstileSiteKey: isTurnstileEnabled() ? config.turnstile.siteKey : null,
   });
 });
 

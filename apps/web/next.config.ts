@@ -3,21 +3,34 @@ import type { NextConfig } from "next";
 const isDev = process.env.NODE_ENV !== "production";
 
 /**
+ * Domínio público do site (ex.: globalnexus.sbs), lido na hora do build. Serve para liberar o
+ * WebSocket só para o próprio domínio. Sem ele, fica 'self' (navegadores atuais aceitam o wss
+ * do mesmo domínio por ele).
+ */
+const siteHost = (process.env.PUBLIC_SITE_HOST || "").trim().replace(/[^a-z0-9.-]/gi, "");
+const wsSource = siteHost ? ` wss://${siteHost}` : "";
+/** Verificação anti-robô da Cloudflare (Turnstile) no cadastro e no login. */
+const turnstile = "https://challenges.cloudflare.com";
+
+/**
  * Cabeçalhos de segurança do site (o navegador nunca confia no conteúdo de terceiros).
  * - script-src: só o próprio site (inline é necessário para o Next e o tema).
  * - connect-src: API/WebSocket do próprio site, upload direto no R2 e consulta de CEP.
+ * - challenges.cloudflare.com: só a caixinha anti-robô (Turnstile) do cadastro e do login.
  * - img/media: https (fotos do R2 e links de produto); nada de http nem de outros esquemas.
  * - frame-ancestors 'none': ninguém coloca o site dentro de um iframe (clickjacking).
  */
 const csp = [
   "default-src 'self'",
-  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
+  `script-src 'self' 'unsafe-inline' ${turnstile}${isDev ? " 'unsafe-eval'" : ""}`,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "media-src 'self' blob: https:",
   "font-src 'self' data:",
-  `connect-src 'self' https://*.r2.cloudflarestorage.com https://viacep.com.br${isDev ? " ws://localhost:4000 ws://127.0.0.1:4000 http://localhost:4000" : " wss:"}`,
-  "frame-src 'none'",
+  `connect-src 'self' https://*.r2.cloudflarestorage.com https://viacep.com.br ${turnstile}${isDev ? " ws://localhost:4000 ws://127.0.0.1:4000 http://localhost:4000" : wsSource}`,
+  `frame-src ${turnstile}`,
+  "worker-src 'self' blob:",
+  "manifest-src 'self'",
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",

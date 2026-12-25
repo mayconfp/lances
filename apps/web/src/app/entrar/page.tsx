@@ -4,7 +4,8 @@ import type { UserPublic } from "@lances/shared";
 import { Gavel, Loader2, LogIn, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useState, type FormEvent } from "react";
+import { Suspense, useRef, useState, type FormEvent } from "react";
+import { HumanCheck, type HumanCheckHandle } from "@/components/HumanCheck";
 import { ApiError, apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 
@@ -18,9 +19,16 @@ function LoginForm() {
   const [totpCode, setTotpCode] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [humanToken, setHumanToken] = useState<string | null>(null);
+  const [humanCheckOn, setHumanCheckOn] = useState(false);
+  const humanRef = useRef<HumanCheckHandle>(null);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (humanCheckOn && !humanToken) {
+      setError("Aguarde a verificação de segurança terminar (ou marque a caixinha).");
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -30,10 +38,13 @@ function LoginForm() {
           email,
           password,
           ...(totpRequired ? { totpCode: totpCode.trim() } : {}),
+          ...(humanToken ? { turnstileToken: humanToken } : {}),
         }),
       });
       setUser(res.user);
-      const next = params.get("next") || "/";
+      // Só volta para página do próprio site (nunca para um endereço de fora).
+      const rawNext = params.get("next") || "/";
+      const next = /^\/(?![\/\\])/.test(rawNext) ? rawNext : "/";
       router.push(next);
     } catch (err) {
       if (err instanceof ApiError && err.code === "TOTP_REQUIRED") {
@@ -42,6 +53,8 @@ function LoginForm() {
       } else {
         setError(err instanceof Error ? err.message : "Erro ao entrar");
       }
+      // O token anti-robô vale uma vez: gera outro para a próxima tentativa.
+      humanRef.current?.reset();
     } finally {
       setLoading(false);
     }
@@ -119,6 +132,8 @@ function LoginForm() {
             />
           </div>
         )}
+
+        <HumanCheck ref={humanRef} action="login" onToken={setHumanToken} onEnabledChange={setHumanCheckOn} />
 
         {error && (
           <p className="text-xs font-semibold text-danger bg-danger-50 border border-danger/25 rounded-xl px-3 py-2">

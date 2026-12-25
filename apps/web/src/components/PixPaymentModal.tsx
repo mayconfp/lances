@@ -249,8 +249,7 @@ export function PixPaymentModal({
               )}
 
               <p className="mt-3 text-[11px] text-center text-muted">
-                Provedor ativo: <strong className="uppercase">{payment.provider}</strong>{" "}
-                (verificação automática a cada 3s)
+                Assim que o PIX for pago, a confirmação aparece aqui sozinha.
               </p>
             </>
           )}

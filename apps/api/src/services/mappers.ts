@@ -176,6 +176,19 @@ export function mapPackageRow(row: Record<string, unknown>): PackageDto {
   };
 }
 
+/**
+ * Versão do pagamento que vai para o cliente: sem o nome do intermediário, sem o código da
+ * cobrança nele e sem dados de cadastro (que só o admin usa).
+ */
+export function toCustomerPayment(dto: PaymentDto): PaymentDto {
+  const { provider: _p, externalId: _e, userName: _n, userEmail: _m, ...rest } = dto;
+  return rest;
+}
+
+export function mapCustomerPaymentRow(row: Record<string, unknown>): PaymentDto {
+  return toCustomerPayment(mapPaymentRow(row));
+}
+
 export function mapPaymentRow(row: Record<string, unknown>): PaymentDto {
   const paidTokensRemaining = Number(row.paid_tokens_remaining || 0);
   const status = row.status as PaymentDto["status"];

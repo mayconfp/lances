@@ -99,7 +99,12 @@ function chargeErrorToPaymentError(gateway: PaymentGatewayAdapter, err: unknown)
       gatewayRegistry.tripProvider(gateway.name, `${err.code}: ${err.message}`);
       return new PaymentError(502, "Pagamento PIX indisponível no momento. Tente novamente em instantes.");
     }
-    return new PaymentError(400, err.message);
+    // A mensagem do intermediário fica só no log: o cliente nunca vê o nome nem o texto dele.
+    console.warn(`[payments] ${gateway.name} recusou a cobrança (${err.code}): ${err.message}`);
+    return new PaymentError(
+      400,
+      "Não foi possível gerar o PIX. Confira se o CPF, o e-mail e o celular do seu cadastro estão corretos e tente novamente."
+    );
   }
   const message = err instanceof Error ? err.message : "Erro ao gerar cobrança PIX";
   gatewayRegistry.tripProvider(gateway.name, message);

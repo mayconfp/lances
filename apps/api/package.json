@@ -10,7 +10,8 @@
     "test": "vitest run",
     "db:migrate": "tsx src/db/migrate.ts",
     "db:seed": "tsx src/db/seed.ts",
-    "seed:admin": "tsx src/scripts/seed-admin.ts"
+    "seed:admin": "tsx src/scripts/seed-admin.ts",
+    "admin:reset-2fa": "tsx src/scripts/admin-reset-2fa.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1195.0",

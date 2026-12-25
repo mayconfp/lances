@@ -1,4 +1,5 @@
 import {
+  changePasswordSchema,
   loginSchema,
   registerSchema,
   ufFromPhone,
@@ -7,7 +8,10 @@ import {
 import { Router } from "express";
 import { config } from "../config.js";
 import { writeAuditLog } from "../core/audit.js";
-import { decryptTotpSecret, verifyTotpCode } from "../core/totp.js";
+import { decryptTotpSecret } from "../core/totp.js";
+import { verifyTurnstileToken } from "../core/turnstile.js";
+
+const HUMAN_CHECK_ERROR = "Não conseguimos confirmar que você não é um robô. Marque a verificação e tente de novo.";
 import {
   createRateLimitMiddleware,
   hmacEmail,
@@ -18,13 +22,16 @@ import { requireAuth } from "../middleware/auth.js";
 import {
   buildUsernameFromName,
   computeProgressiveLockoutMs,
+  consumeTotpCode,
   createSession,
+  deleteOtherSessions,
   deleteSession,
   enforceMinAuthDelay,
   getDummyPasswordHash,
   getUserBySessionToken,
   hashPassword,
   mapUserRow,
+  sessionMaxAgeFor,
   verifyPassword,
 } from "../services/auth.service.js";
 
@@ -72,6 +79,11 @@ export function createAuthRouter(limiter: SlidingWindowRateLimiter) {
       res.status(400).json({
         error: parsed.error.issues[0]?.message || "Dados inválidos",
       });
+      return;
+    }
+    if (!(await verifyTurnstileToken(parsed.data.turnstileToken, "register", req.ip))) {
+      await enforceMinAuthDelay(startMs);
+      res.status(400).json({ code: "HUMAN_CHECK_FAILED", error: HUMAN_CHECK_ERROR });
       return;
     }
 
@@ -172,6 +184,12 @@ export function createAuthRouter(limiter: SlidingWindowRateLimiter) {
       return;
     }
 
+    if (!(await verifyTurnstileToken(parsed.data.turnstileToken, "login", req.ip))) {
+      await enforceMinAuthDelay(startMs);
+      res.status(400).json({ code: "HUMAN_CHECK_FAILED", error: HUMAN_CHECK_ERROR });
+      return;
+    }
+
     const { email, password } = parsed.data;
     const result = await pool.query("SELECT * FROM users WHERE email = $1 LIMIT 1", [
       email,
@@ -240,7 +258,7 @@ export function createAuthRouter(limiter: SlidingWindowRateLimiter) {
         res.status(500).json({ error: "Falha ao validar 2FA da conta" });
         return;
       }
-      if (!verifyTotpCode(secret, parsed.data.totpCode)) {
+      if (!(await consumeTotpCode(String(row.id), secret, parsed.data.totpCode))) {
         const lastFailMs = row.last_failed_login_at
           ? new Date(String(row.last_failed_login_at)).getTime()
           : 0;
@@ -278,18 +296,72 @@ export function createAuthRouter(limiter: SlidingWindowRateLimiter) {
     );
 
     const user = mapUserRow(row);
-    const token = await createSession(user.id);
+    const maxAgeMs = sessionMaxAgeFor(row.role);
+    const token = await createSession(user.id, maxAgeMs);
 
     res.cookie(config.sessionCookieName, token, {
       httpOnly: true,
       sameSite: "lax",
       secure: config.isProduction,
       path: "/",
-      maxAge: config.sessionMaxAgeMs,
+      maxAge: maxAgeMs,
     });
 
     await enforceMinAuthDelay(startMs);
     res.json({ user });
+  });
+
+  const passwordLimiter = createRateLimitMiddleware(limiter, {
+    bucket: "auth:password:user",
+    limit: 5,
+    windowMs: 15 * 60_000,
+    keyFn: (req) => `u:${req.user?.id || req.ip}`,
+  });
+
+  /** Troca a senha e encerra as outras sessões (quem estiver com a conta em outro aparelho sai). */
+  router.post("/password", requireAuth, passwordLimiter, async (req, res) => {
+    const startMs = Date.now();
+    const parsed = changePasswordSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || "Dados inválidos" });
+      return;
+    }
+    const r = await pool.query(`SELECT password_hash FROM users WHERE id = $1`, [req.user!.id]);
+    const ok = r.rowCount
+      ? await verifyPassword(parsed.data.currentPassword, String(r.rows[0].password_hash))
+      : false;
+    if (!ok) {
+      await enforceMinAuthDelay(startMs);
+      res.status(400).json({ error: "Senha atual incorreta" });
+      return;
+    }
+    const newHash = await hashPassword(parsed.data.newPassword);
+    await pool.query(`UPDATE users SET password_hash = $1 WHERE id = $2`, [newHash, req.user!.id]);
+    const token = req.cookies?.[config.sessionCookieName] as string | undefined;
+    await deleteOtherSessions(req.user!.id, token);
+    await writeAuditLog({
+      actorUserId: req.user!.id,
+      action: "user.password_changed",
+      targetType: "user",
+      targetId: req.user!.id,
+      requestId: req.requestId,
+    });
+    await enforceMinAuthDelay(startMs);
+    res.json({ ok: true });
+  });
+
+  /** Sai de todos os outros aparelhos sem trocar a senha. */
+  router.post("/sessions/revoke-others", requireAuth, passwordLimiter, async (req, res) => {
+    const token = req.cookies?.[config.sessionCookieName] as string | undefined;
+    await deleteOtherSessions(req.user!.id, token);
+    await writeAuditLog({
+      actorUserId: req.user!.id,
+      action: "user.sessions_revoked",
+      targetType: "user",
+      targetId: req.user!.id,
+      requestId: req.requestId,
+    });
+    res.json({ ok: true });
   });
 
   router.post("/logout", requireAuth, async (req, res) => {

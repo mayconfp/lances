@@ -157,3 +157,19 @@ A API **se recusa a iniciar** em produção se faltar algo crítico **[código]*
 - **2 fatores no login do admin** (código TOTP no app autenticador). Junto com o Cloudflare Access, fecha o painel.
 - Log de auditoria enviado para fora da VPS (se invadirem, não conseguem apagar o rastro).
 - Teste de invasão externo antes do lançamento.
+
+## Blindagem (dezembro/2026)
+
+- **Banco:** a API usa o usuário `lances_app` (só lê e grava dados; na auditoria só acrescenta).
+  As migrações usam o dono (`MIGRATION_DATABASE_URL`). Em produção a API não sobe com superusuário.
+  Criar ou refazer: `sudo bash deploy/banco-usuario-app.sh` (também depois de restaurar um backup).
+- **Admin:** verificação em duas etapas obrigatória em produção; sessão de 12h que cai com 30 min
+  parada; código do autenticador vale uma vez. Perdeu o celular: no servidor,
+  `cd apps/api && sudo -u lances ADMIN_EMAIL=... npm run admin:reset-2fa`.
+- **Cadastro e login:** Turnstile da Cloudflare (liga com `TURNSTILE_SITE_KEY` e `TURNSTILE_SECRET_KEY`
+  no `.env`; `TURNSTILE_HOSTNAMES=globalnexus.sbs`).
+- **Origem:** Authenticated Origin Pulls ligado na Cloudflare e `ssl_verify_client on` no nginx de borda.
+- **fail2ban:** bane no nginx interno (`/etc/nginx/lances-bloqueados.conf`), que enxerga o IP real.
+  Ver banidos: `fail2ban-client status lances-robos`; soltar: `fail2ban-client set lances-robos unbanip IP`.
+- **Backup:** cópia diária criptografada com `deploy/backup-chave-publica.asc` (a chave privada fica
+  fora do servidor). Envio para o R2: `sudo bash deploy/configurar-backup-externo.sh`.

@@ -298,6 +298,6 @@ describe("Lance Pro — Concurrency, Idempotency & Security Hardening", () => {
     );
     await expect(
       pool.query("DELETE FROM audit_logs WHERE action = 'test.immutable'")
-    ).rejects.toThrow(/append-only/);
+    ).rejects.toThrow(/append-only|permission denied/);
   });
 });

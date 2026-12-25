@@ -23,6 +23,8 @@ export const config = {
   nodeEnv,
   isProduction: nodeEnv === "production",
   port: Number(process.env.API_PORT || 4000),
+  /** Só a própria máquina (nginx/Next) fala com a API; nunca a internet direto. */
+  host: process.env.API_HOST || "127.0.0.1",
   databaseUrl:
     process.env.DATABASE_URL ||
     "postgresql://lances:lances_dev_password@127.0.0.1:5435/lances",
@@ -54,7 +56,27 @@ export const config = {
   // um subdomínio sobrescrever a sessão). Em desenvolvimento (http) usa o nome simples.
   sessionCookieName: nodeEnv === "production" ? "__Host-lp_session" : "lp_session",
   sessionMaxAgeMs: 1000 * 60 * 60 * 24 * 30,
+  /** A conta de admin mexe no dinheiro: sessão curta e que cai quando fica parada. */
+  adminSessionMaxAgeMs: 1000 * 60 * 60 * 12,
+  adminSessionIdleMs: 1000 * 60 * 30,
+  /**
+   * Em produção o admin só usa o painel depois de ligar a verificação em duas etapas.
+   * ADMIN_REQUIRE_2FA=false desliga (só para emergência); fora de produção vem desligado.
+   */
+  adminRequire2fa:
+    process.env.ADMIN_REQUIRE_2FA !== undefined
+      ? process.env.ADMIN_REQUIRE_2FA === "true"
+      : nodeEnv === "production",
   authMinResponseMs: 400,
+  turnstile: {
+    siteKey: (process.env.TURNSTILE_SITE_KEY || "").trim(),
+    secretKey: (process.env.TURNSTILE_SECRET_KEY || "").trim(),
+    /** Domínios aceitos no token (vazio = qualquer um da chave). Ex.: globalnexus.sbs */
+    hostnames: (process.env.TURNSTILE_HOSTNAMES || "")
+      .split(",")
+      .map((h) => h.trim().toLowerCase())
+      .filter(Boolean),
+  },
   maxPendingPaymentsPerUser: 5,
   referralHoldDays: 7,
   referralWindowMonths: 12,

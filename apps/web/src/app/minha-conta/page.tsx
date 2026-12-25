@@ -19,6 +19,7 @@ import {
   Megaphone,
   Package,
   QrCode,
+  KeyRound,
   Shield,
   Sparkles,
   Star,
@@ -29,6 +30,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState, type FormEvent } from "react";
 import { AccountLimitsTab } from "@/components/account/AccountLimitsTab";
+import { AccountSecurityTab } from "@/components/account/AccountSecurityTab";
 import { AccountReferralsTab } from "@/components/account/AccountReferralsTab";
 import { PixPaymentModal } from "@/components/PixPaymentModal";
 import { PrizeCashForm } from "@/components/PrizeCashForm";
@@ -43,7 +45,8 @@ type AccountTab =
   | "compras"
   | "indique"
   | "endereco"
-  | "limites";
+  | "limites"
+  | "seguranca";
 
 const SHIPMENT_LABELS: Record<
   ShipmentDto["status"],
@@ -242,6 +245,7 @@ function AccountContent() {
       : []),
     { key: "endereco", label: "Endereço", icon: MapPin },
     { key: "limites", label: "Participação responsável", icon: Shield },
+    { key: "seguranca", label: "Senha e acesso", icon: KeyRound },
   ];
 
   return (
@@ -829,6 +833,7 @@ function AccountContent() {
         )}
 
         {tab === "limites" && <AccountLimitsTab />}
+        {tab === "seguranca" && <AccountSecurityTab />}
       </section>
 
       <PixPaymentModal

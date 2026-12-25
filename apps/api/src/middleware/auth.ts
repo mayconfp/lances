@@ -57,6 +57,15 @@ export async function requireAuth(
   }
 }
 
+/** Admin que pode usar o painel: com a verificação em duas etapas ligada (quando ela é exigida). */
+export function isVerifiedAdmin(user: UserPublic | undefined): boolean {
+  if (!user || user.role !== "admin") return false;
+  return !config.adminRequire2fa || Boolean(user.twoFactorEnabled);
+}
+
+/** Rotas do painel que o admin usa para ligar a verificação em duas etapas. */
+const TWO_FACTOR_SETUP_PATHS = new Set(["/security/2fa", "/security/2fa/setup", "/security/2fa/enable"]);
+
 export async function requireAdmin(
   req: Request,
   res: Response,
@@ -65,6 +74,13 @@ export async function requireAdmin(
   await requireAuth(req, res, () => {
     if (!req.user || req.user.role !== "admin") {
       res.status(403).json({ error: "Acesso restrito a administradores" });
+      return;
+    }
+    if (!isVerifiedAdmin(req.user) && !TWO_FACTOR_SETUP_PATHS.has(req.path)) {
+      res.status(403).json({
+        code: "ADMIN_2FA_REQUIRED",
+        error: "Ligue a verificação em duas etapas para usar o painel.",
+      });
       return;
     }
     next();

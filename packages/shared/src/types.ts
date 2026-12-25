@@ -36,6 +36,8 @@ export interface UserPublic {
   selfExcludedUntil: string | null;
   tokens: TokenBalances;
   createdAt: string;
+  /** Só vem nas contas de admin: se a verificação em duas etapas já está ligada. */
+  twoFactorEnabled?: boolean;
 }
 
 export interface AddressDto {
@@ -204,8 +206,9 @@ export interface PaymentDto {
   auctionProductName?: string | null;
   /** Parte do valor que é taxa de entrega (só no pagamento de arremate). */
   shippingFeeCents?: number;
-  provider: string;
-  externalId: string;
+  /** Só o admin recebe: o cliente nunca vê qual intermediário de pagamento é usado. */
+  provider?: string;
+  externalId?: string;
   status: PaymentStatus;
   amountCents: number;
   paidTokens: number;

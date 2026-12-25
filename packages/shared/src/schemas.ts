@@ -28,12 +28,13 @@ export const registerSchema = z
       .refine(isValidCpf, "CPF inválido"),
     password: z
       .string()
-      .min(6, "A senha deve ter pelo menos 6 caracteres")
+      .min(8, "A senha deve ter pelo menos 8 caracteres")
       .max(128),
     acceptTerms: z.literal(true, {
       errorMap: () => ({ message: "Você precisa aceitar os termos de uso" }),
     }),
     referralCode: z.string().trim().max(40).optional(),
+    turnstileToken: z.string().max(4096).optional(),
   })
   .strict();
 
@@ -46,8 +47,23 @@ export const loginSchema = z
       .trim()
       .regex(/^\d{6}$/, "Código do autenticador deve ter 6 dígitos")
       .optional(),
+    turnstileToken: z.string().max(4096).optional(),
   })
   .strict();
+
+export const changePasswordSchema = z
+  .object({
+    currentPassword: z.string().min(1, "Informe sua senha atual").max(128),
+    newPassword: z
+      .string()
+      .min(8, "A nova senha deve ter pelo menos 8 caracteres")
+      .max(128),
+  })
+  .strict()
+  .refine((v) => v.currentPassword !== v.newPassword, {
+    message: "A nova senha precisa ser diferente da atual",
+    path: ["newPassword"],
+  });
 
 export const adminTotpConfirmSchema = z
   .object({
@@ -488,7 +504,7 @@ export const adminCreateInfluencerSchema = z
       .toLowerCase(),
     password: z
       .string()
-      .min(6, "A senha inicial deve ter pelo menos 6 caracteres")
+      .min(8, "A senha inicial deve ter pelo menos 8 caracteres")
       .max(128),
     state: z
       .string()

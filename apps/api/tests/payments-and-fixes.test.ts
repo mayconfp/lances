@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
+import pg from "pg";
 import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
@@ -549,7 +550,9 @@ describe("Pagamentos Veno + correções do code review", () => {
     await expire(healthy);
 
     const fn = `test_fail_${crypto.randomBytes(4).toString("hex")}`;
-    await pool.query(`
+    // Criar gatilho é coisa do dono do banco (a aplicação não pode): usa a conexão das migrações.
+    const owner = new pg.Pool({ connectionString: process.env.MIGRATION_DATABASE_URL || config.databaseUrl, max: 1 });
+    await owner.query(`
       CREATE FUNCTION ${fn}() RETURNS trigger AS $$
       BEGIN
         IF NEW.id = '${broken}'::uuid AND NEW.status = 'finished' THEN
@@ -564,7 +567,8 @@ describe("Pagamentos Veno + correções do code review", () => {
       await finalizeExpiredAuctions();
       await finalizeExpiredAuctions();
     } finally {
-      await pool.query(`DROP TRIGGER IF EXISTS ${fn} ON auctions; DROP FUNCTION IF EXISTS ${fn}();`);
+      await owner.query(`DROP TRIGGER IF EXISTS ${fn} ON auctions; DROP FUNCTION IF EXISTS ${fn}();`);
+      await owner.end();
     }
     const st = await pool.query(`SELECT id, status FROM auctions WHERE id = ANY($1::uuid[])`, [[broken, healthy]]);
     const byId = Object.fromEntries(st.rows.map((r) => [String(r.id), r.status]));

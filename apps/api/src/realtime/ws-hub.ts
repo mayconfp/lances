@@ -10,6 +10,8 @@ interface ClientSubscription {
   alive: boolean;
   subAll: boolean;
   auctionIds: Set<string>;
+  msgWindowStart: number;
+  msgCount: number;
 }
 
 /** Mensagens do cliente são só "ping" e {"sub": ...}: 4 KiB sobra. */
@@ -18,6 +20,13 @@ const MAX_SUBSCRIPTIONS = 50;
 const MAX_CONNECTIONS = 10_000;
 const MAX_CONNECTIONS_PER_IP = 30;
 const HEARTBEAT_MS = 30_000;
+/**
+ * Cada troca de inscrição avisa todos que olham as mesmas disputas: sem limite, um cliente
+ * poderia multiplicar o tráfego do servidor. O site manda um ping a cada 25s e troca de
+ * disputa poucas vezes; 20 mensagens em 10s já é muito acima do uso normal.
+ */
+const MSG_WINDOW_MS = 10_000;
+const MAX_MSGS_PER_WINDOW = 20;
 const AUTO_ACCOUNT_TTL_MS = 10 * 60_000;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -77,6 +86,8 @@ class WsHub {
         alive: true,
         subAll: false,
         auctionIds: new Set(),
+        msgWindowStart: Date.now(),
+        msgCount: 0,
       };
       this.clients.add(client);
 
@@ -86,6 +97,16 @@ class WsHub {
 
       ws.on("message", (raw, isBinary) => {
         client.alive = true;
+        const now = Date.now();
+        if (now - client.msgWindowStart > MSG_WINDOW_MS) {
+          client.msgWindowStart = now;
+          client.msgCount = 0;
+        }
+        client.msgCount += 1;
+        if (client.msgCount > MAX_MSGS_PER_WINDOW) {
+          ws.close(1008, "Muitas mensagens");
+          return;
+        }
         if (isBinary) return;
         const text = raw.toString().trim();
         if (text === "ping") {

@@ -35,7 +35,6 @@ import {
   decryptTotpSecret,
   encryptTotpSecret,
   generateTotpSecret,
-  verifyTotpCode,
 } from "../core/totp.js";
 import { pool, withTransaction } from "../db/pool.js";
 import { gatewayRegistry } from "../gateways/gateway.registry.js";
@@ -49,6 +48,7 @@ import { createTelegramLinkCode, getTelegramStatus, unlinkTelegram } from "../se
 import { collectIntegrityFindings } from "../services/integrity.service.js";
 import {
   buildUsernameFromName,
+  consumeTotpCode,
   hashPassword,
   mapUserRow,
   verifyPassword,
@@ -1163,6 +1163,7 @@ adminRouter.get("/security/2fa", async (req, res) => {
   res.json({
     enabled: Boolean(row?.totp_enabled),
     enabledAt: row?.totp_enabled_at ? new Date(String(row.totp_enabled_at)).toISOString() : null,
+    required: config.adminRequire2fa,
   });
 });
 
@@ -1175,7 +1176,7 @@ adminRouter.post("/security/2fa/setup", async (req, res) => {
   const secret = generateTotpSecret();
   const enc = encryptTotpSecret(secret);
   await pool.query(
-    `UPDATE users SET totp_secret_enc = $1, totp_enabled = FALSE, totp_enabled_at = NULL WHERE id = $2`,
+    `UPDATE users SET totp_secret_enc = $1, totp_enabled = FALSE, totp_enabled_at = NULL, totp_last_counter = NULL WHERE id = $2`,
     [enc, req.user!.id]
   );
   const otpauthUri = buildOtpAuthUri(req.user!.email, secret);
@@ -1203,8 +1204,8 @@ adminRouter.post("/security/2fa/enable", async (req, res) => {
     return;
   }
   const secret = decryptTotpSecret(String(row.totp_secret_enc));
-  if (!verifyTotpCode(secret, parsed.data.code)) {
-    res.status(400).json({ error: "Código de 6 dígitos inválido ou expirado." });
+  if (!(await consumeTotpCode(req.user!.id, secret, parsed.data.code))) {
+    res.status(400).json({ error: "Código de 6 dígitos inválido, expirado ou já usado." });
     return;
   }
   await pool.query(
@@ -1241,12 +1242,12 @@ adminRouter.post("/security/2fa/disable", async (req, res) => {
     return;
   }
   const secret = decryptTotpSecret(String(row.totp_secret_enc));
-  if (!verifyTotpCode(secret, parsed.data.code)) {
-    res.status(400).json({ error: "Código de 6 dígitos inválido ou expirado." });
+  if (!(await consumeTotpCode(req.user!.id, secret, parsed.data.code))) {
+    res.status(400).json({ error: "Código de 6 dígitos inválido, expirado ou já usado." });
     return;
   }
   await pool.query(
-    `UPDATE users SET totp_secret_enc = NULL, totp_enabled = FALSE, totp_enabled_at = NULL WHERE id = $1`,
+    `UPDATE users SET totp_secret_enc = NULL, totp_enabled = FALSE, totp_enabled_at = NULL, totp_last_counter = NULL WHERE id = $1`,
     [req.user!.id]
   );
   await writeAuditLog({

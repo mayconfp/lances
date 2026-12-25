@@ -1,7 +1,18 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { pool } from "./pool.js";
+import pg from "pg";
+import { config } from "../config.js";
+
+/**
+ * Migrações rodam com o usuário DONO do banco (MIGRATION_DATABASE_URL), que pode criar e
+ * alterar tabelas. A API usa outro usuário (DATABASE_URL), que só lê e grava dados.
+ * Sem MIGRATION_DATABASE_URL (desenvolvimento), usa a mesma conexão da API.
+ */
+const pool = new pg.Pool({
+  connectionString: process.env.MIGRATION_DATABASE_URL || config.databaseUrl,
+  max: 2,
+});
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 

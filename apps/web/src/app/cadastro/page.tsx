@@ -4,7 +4,8 @@ import { formatCpf, formatPhone, type UserPublic } from "@lances/shared";
 import { Loader2, ShieldCheck, UserPlus } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useState, type FormEvent } from "react";
+import { Suspense, useRef, useState, type FormEvent } from "react";
+import { HumanCheck, type HumanCheckHandle } from "@/components/HumanCheck";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 
@@ -22,9 +23,16 @@ function RegisterForm() {
   const [acceptTerms, setAcceptTerms] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [humanToken, setHumanToken] = useState<string | null>(null);
+  const [humanCheckOn, setHumanCheckOn] = useState(false);
+  const humanRef = useRef<HumanCheckHandle>(null);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (humanCheckOn && !humanToken) {
+      setError("Aguarde a verificação de segurança terminar (ou marque a caixinha).");
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -38,12 +46,14 @@ function RegisterForm() {
           password,
           acceptTerms,
           ...(refFromUrl ? { referralCode: refFromUrl } : {}),
+          ...(humanToken ? { turnstileToken: humanToken } : {}),
         }),
       });
       setUser(res.user);
       router.push("/fichas");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao criar conta");
+      humanRef.current?.reset();
     } finally {
       setLoading(false);
     }
@@ -143,10 +153,10 @@ function RegisterForm() {
             type="password"
             required
             autoComplete="new-password"
-            minLength={6}
+            minLength={8}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            placeholder="Mínimo 6 caracteres"
+            placeholder="Mínimo 8 caracteres"
             className="input-field"
           />
         </div>
@@ -167,6 +177,8 @@ function RegisterForm() {
             e confirmo ser maior de 18 anos.
           </span>
         </label>
+
+        <HumanCheck ref={humanRef} action="register" onToken={setHumanToken} onEnabledChange={setHumanCheckOn} />
 
         {error && (
           <p className="text-xs font-semibold text-danger bg-danger-50 border border-danger/25 rounded-xl px-3 py-2">

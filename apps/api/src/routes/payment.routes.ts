@@ -11,7 +11,8 @@ import {
 } from "../gateways/gateway.interface.js";
 import { gatewayRegistry } from "../gateways/gateway.registry.js";
 import { pool } from "../db/pool.js";
-import { requireAuth } from "../middleware/auth.js";
+import { isVerifiedAdmin, requireAuth } from "../middleware/auth.js";
+import { toCustomerPayment } from "../services/mappers.js";
 import {
   PaymentError,
   applyPayoutStatus,
@@ -152,7 +153,7 @@ export function createPaymentRouter(limiter: SlidingWindowRateLimiter) {
           req.user!.id,
           String(req.params.id)
         );
-        res.status(201).json({ payment });
+        res.status(201).json({ payment: toCustomerPayment(payment) });
       } catch (err) {
         if (err instanceof PaymentError) {
           res.status(err.statusCode).json({ error: err.message });
@@ -168,13 +169,13 @@ export function createPaymentRouter(limiter: SlidingWindowRateLimiter) {
       const payment = await getPaymentById(
         String(req.params.id),
         req.user!.id,
-        req.user!.role === "admin"
+        isVerifiedAdmin(req.user)
       );
       if (!payment) {
         res.status(404).json({ error: "Pagamento não encontrado" });
         return;
       }
-      res.json({ payment });
+      res.json({ payment: isVerifiedAdmin(req.user) ? payment : toCustomerPayment(payment) });
     } catch (err) {
       if (err instanceof PaymentError) {
         res.status(err.statusCode).json({ error: err.message });
@@ -194,7 +195,7 @@ export function createPaymentRouter(limiter: SlidingWindowRateLimiter) {
       const payment = await getPaymentById(
         String(req.params.id),
         req.user!.id,
-        req.user!.role === "admin"
+        isVerifiedAdmin(req.user)
       );
       if (!payment) {
         res.status(404).json({ error: "Pagamento não encontrado" });
@@ -218,7 +219,7 @@ export function createPaymentRouter(limiter: SlidingWindowRateLimiter) {
           requestId: req.requestId,
         }
       );
-      res.json({ payment: updated });
+      res.json({ payment: updated ? toCustomerPayment(updated) : updated });
     } catch (err) {
       if (err instanceof PaymentError) {
         res.status(err.statusCode).json({ error: err.message });

@@ -4,6 +4,7 @@ import type { ThemeId, UserPublic } from "@lances/shared";
 import { config } from "../config.js";
 import { pool } from "../db/pool.js";
 import { publicUserKey } from "../core/public-id.js";
+import { matchTotpCounter } from "../core/totp.js";
 
 const scryptAsync = promisify(crypto.scrypt);
 
@@ -89,13 +90,51 @@ export function mapUserRow(row: Record<string, unknown>): UserPublic {
       rebuy,
     },
     createdAt: new Date(String(row.created_at)).toISOString(),
+    ...(row.role === "admin" ? { twoFactorEnabled: Boolean(row.totp_enabled) } : {}),
   };
 }
 
-export async function createSession(userId: string): Promise<string> {
+/** Tempo de vida da sessão (e do cookie) para o papel da conta. */
+export function sessionMaxAgeFor(role: unknown): number {
+  return role === "admin" ? config.adminSessionMaxAgeMs : config.sessionMaxAgeMs;
+}
+
+/**
+ * Confere o código do autenticador e o "gasta": o mesmo código (ou um mais antigo) não vale
+ * de novo, nem se alguém o copiar da tela ou da rede logo depois.
+ */
+export async function consumeTotpCode(
+  userId: string,
+  secretBase32: string,
+  code: string
+): Promise<boolean> {
+  const counter = matchTotpCounter(secretBase32, code);
+  if (counter === null) return false;
+  const r = await pool.query(
+    `UPDATE users SET totp_last_counter = $2
+     WHERE id = $1 AND (totp_last_counter IS NULL OR totp_last_counter < $2)
+     RETURNING id`,
+    [userId, counter]
+  );
+  return (r.rowCount ?? 0) > 0;
+}
+
+/** Encerra as sessões da conta, menos a atual (quando informada). */
+export async function deleteOtherSessions(userId: string, keepRawToken?: string): Promise<void> {
+  if (keepRawToken) {
+    await pool.query(`DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2`, [
+      userId,
+      hashSessionToken(keepRawToken),
+    ]);
+  } else {
+    await pool.query(`DELETE FROM sessions WHERE user_id = $1`, [userId]);
+  }
+}
+
+export async function createSession(userId: string, maxAgeMs = config.sessionMaxAgeMs): Promise<string> {
   const rawToken = crypto.randomBytes(32).toString("hex");
   const tokenHash = hashSessionToken(rawToken);
-  const expiresAt = new Date(Date.now() + config.sessionMaxAgeMs);
+  const expiresAt = new Date(Date.now() + maxAgeMs);
 
   await pool.query(
     `INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, $3)`,
@@ -116,14 +155,31 @@ export async function getUserBySessionToken(
   if (!rawToken) return null;
   const tokenHash = hashSessionToken(rawToken);
   const res = await pool.query(
-    `SELECT u.*
+    `SELECT u.*,
+            s.created_at AS session_created_at,
+            s.last_seen_at AS session_last_seen_at
      FROM sessions s
      JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = $1 AND s.expires_at > NOW()`,
     [tokenHash]
   );
   if (res.rowCount === 0) return null;
-  return mapUserRow(res.rows[0]);
+  const row = res.rows[0];
+  const now = Date.now();
+  const lastSeenMs = row.session_last_seen_at ? new Date(String(row.session_last_seen_at)).getTime() : now;
+  if (row.role === "admin") {
+    const createdMs = new Date(String(row.session_created_at)).getTime();
+    // Vale também para sessões antigas (de antes desta regra): acima de 12h ou 30 min parada, sai.
+    if (now - createdMs > config.adminSessionMaxAgeMs || now - lastSeenMs > config.adminSessionIdleMs) {
+      await pool.query(`DELETE FROM sessions WHERE token_hash = $1`, [tokenHash]);
+      return null;
+    }
+  }
+  // Marca o uso no máximo uma vez por minuto (não grava no banco a cada requisição).
+  if (now - lastSeenMs > 60_000) {
+    await pool.query(`UPDATE sessions SET last_seen_at = NOW() WHERE token_hash = $1`, [tokenHash]);
+  }
+  return mapUserRow(row);
 }
 
 export function buildUsernameFromName(name: string): string {

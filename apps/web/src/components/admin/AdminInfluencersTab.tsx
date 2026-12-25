@@ -294,7 +294,7 @@ export function AdminInfluencersTab({
             </label>
             <label className="space-y-1">
               <span className="font-bold text-muted">Senha inicial *</span>
-              <input required type="password" minLength={6} value={password} onChange={(e) => setPassword(e.target.value)} className="input-field !py-2 text-xs" />
+              <input required type="password" minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} className="input-field !py-2 text-xs" />
             </label>
             <label className="space-y-1">
               <span className="font-bold text-muted">Estado (UF) *</span>

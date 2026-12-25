@@ -26,6 +26,7 @@ AllowTcpForwarding no
 ClientAliveInterval 300
 ClientAliveCountMax 2
 CONF
+cp ssh-endurecimento.conf /etc/ssh/sshd_config.d/00-lances-endurecimento.conf
 sshd -t && systemctl reload ssh || systemctl reload sshd
 
 echo "== 3. Firewall: 80/443 SÓ da Cloudflare; SSH aberto (proteja com fail2ban ou restrinja ao seu IP)"
@@ -65,11 +66,18 @@ CONF
 sysctl --system >/dev/null
 
 echo "== 6. Nginx + Fail2ban"
+# CA da Cloudflare para o Authenticated Origin Pulls (ligue também no painel: SSL/TLS > Origin Server).
+mkdir -p /etc/ssl/cloudflare
+curl -fsS https://developers.cloudflare.com/ssl/static/authenticated_origin_pull_ca.pem \
+  -o /etc/ssl/cloudflare/authenticated_origin_pull_ca.pem
+touch /etc/nginx/lances-bloqueados.conf
 cp nginx/lances.conf /etc/nginx/sites-available/lances.conf
 ln -sf /etc/nginx/sites-available/lances.conf /etc/nginx/sites-enabled/lances.conf
 rm -f /etc/nginx/sites-enabled/default
 nginx -t && systemctl reload nginx
 cp fail2ban/jail.local /etc/fail2ban/jail.local
+cp fail2ban/filter.d/*.conf /etc/fail2ban/filter.d/
+cp fail2ban/action.d/*.conf /etc/fail2ban/action.d/
 systemctl enable --now fail2ban && systemctl restart fail2ban
 
 echo "Pronto. Confira: ufw status | fail2ban-client status | nginx -t"

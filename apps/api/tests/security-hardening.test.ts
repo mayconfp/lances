@@ -141,10 +141,11 @@ describe("Blindagem: dados públicos, arquivos e entradas inválidas", () => {
       expect(badEnable.status).toBe(400);
 
       // Ativa com senha + código válido
+      const enableCode = generateTotpCode(secret);
       const okEnable = await request(app)
         .post("/api/admin/security/2fa/enable")
         .set("Cookie", cookie)
-        .send({ password, code: generateTotpCode(secret) });
+        .send({ password, code: enableCode });
       expect(okEnable.status).toBe(200);
       expect(okEnable.body.enabled).toBe(true);
 
@@ -163,14 +164,32 @@ describe("Blindagem: dados públicos, arquivos e entradas inválidas", () => {
       expect(loginBadCode.status).toBe(401);
       expect(loginBadCode.body.code).toBe("TOTP_INVALID");
 
-      // Login com código válido -> 200 OK
+      // O mesmo código já usado (na ativação) não vale de novo, nem dentro dos 30s.
+      const replay = await request(app)
+        .post("/api/auth/login")
+        .send({ email, password, totpCode: enableCode });
+      expect(replay.status).toBe(401);
+      expect(replay.body.code).toBe("TOTP_INVALID");
+
+      // Código do passo seguinte (ainda dentro da janela aceita) -> 200 OK
+      await pool.query(`UPDATE users SET failed_login_count = 0, locked_until = NULL WHERE id = $1`, [adminId]);
+      const nextCode = generateTotpCode(secret, Date.now() + 30_000);
       const loginOk = await request(app)
         .post("/api/auth/login")
-        .send({ email, password, totpCode: generateTotpCode(secret) });
+        .send({ email, password, totpCode: nextCode });
       expect(loginOk.status).toBe(200);
       expect(loginOk.body.user.role).toBe("admin");
+      expect(loginOk.body.user.twoFactorEnabled).toBe(true);
 
-      // Desativa com senha + código válido
+      // Reusar o código do login para desativar também é recusado.
+      const disableReplay = await request(app)
+        .post("/api/admin/security/2fa/disable")
+        .set("Cookie", cookie)
+        .send({ password, code: nextCode });
+      expect(disableReplay.status).toBe(400);
+
+      // Desativa com senha + código ainda não usado (simula o próximo minuto zerando o marcador).
+      await pool.query(`UPDATE users SET totp_last_counter = NULL WHERE id = $1`, [adminId]);
       const disable = await request(app)
         .post("/api/admin/security/2fa/disable")
         .set("Cookie", cookie)

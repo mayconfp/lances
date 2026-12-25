@@ -18,7 +18,7 @@ import { getReadyUpload } from "../services/media.service.js";
 import {
   AUCTION_SELECT_SQL,
   mapAuctionRow,
-  mapPaymentRow,
+  mapCustomerPaymentRow,
   mapShipmentRow,
 } from "../services/mappers.js";
 
@@ -141,7 +141,7 @@ export function createMeRouter(limiter: SlidingWindowRateLimiter) {
       [req.user!.id]
     );
 
-    res.json({ payments: result.rows.map(mapPaymentRow) });
+    res.json({ payments: result.rows.map((r) => mapCustomerPaymentRow(r)) });
   });
 
   router.get("/address", async (req, res) => {

@@ -22,7 +22,8 @@ import {
   AUCTION_SELECT_SQL,
   mapAuctionRow,
   mapBidRow,
-  mapPaymentRow,
+  mapCustomerPaymentRow,
+  toCustomerPayment,
 } from "../services/mappers.js";
 import {
   PaymentError,
@@ -159,7 +160,7 @@ export function createAuctionRouter(limiter: SlidingWindowRateLimiter) {
           [auctionId, req.user.id]
         );
         if (payRes.rowCount && payRes.rowCount > 0) {
-          winPayment = mapPaymentRow(payRes.rows[0]);
+          winPayment = mapCustomerPaymentRow(payRes.rows[0]);
         }
       }
     }
@@ -272,7 +273,7 @@ export function createAuctionRouter(limiter: SlidingWindowRateLimiter) {
         String(req.params.id),
         parsed.data.choice
       );
-      res.status(201).json({ payment });
+      res.status(201).json({ payment: toCustomerPayment(payment) });
     } catch (err) {
       if (err instanceof PaymentError) {
         res.status(err.statusCode).json({ error: err.message });
