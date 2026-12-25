@@ -66,10 +66,9 @@ CONF
 sysctl --system >/dev/null
 
 echo "== 6. Nginx + Fail2ban"
-# CA da Cloudflare para o Authenticated Origin Pulls (ligue também no painel: SSL/TLS > Origin Server).
+# CA própria do Authenticated Origin Pulls (zone-level; o certificado fica na Cloudflare).
 mkdir -p /etc/ssl/cloudflare
-curl -fsS https://developers.cloudflare.com/ssl/static/authenticated_origin_pull_ca.pem \
-  -o /etc/ssl/cloudflare/authenticated_origin_pull_ca.pem
+cp nginx/lances-aop-ca.pem /etc/ssl/cloudflare/lances-aop-ca.pem
 touch /etc/nginx/lances-bloqueados.conf
 cp nginx/lances.conf /etc/nginx/sites-available/lances.conf
 ln -sf /etc/nginx/sites-available/lances.conf /etc/nginx/sites-enabled/lances.conf
