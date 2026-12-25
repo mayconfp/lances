@@ -208,6 +208,15 @@ describe("Segurança: respostas enxutas, sessões e admin", () => {
     expect(ok.status).toBe(201);
   });
 
+  it("webhook de intermediário inexistente responde igual a assinatura errada (não revela qual está ativo)", async () => {
+    const fake = await request(app).post("/api/webhooks/payments/stripe").send({});
+    const mock = await request(app).post("/api/webhooks/payments/mock").set("x-signature", "errada").send({});
+    expect(fake.status).toBe(401);
+    expect(fake.body).toEqual({ error: "Assinatura inválida" });
+    expect(mock.status).toBe(fake.status);
+    expect(mock.body).toEqual(fake.body);
+  });
+
   it("saúde pública e configuração pública não citam o intermediário", async () => {
     const health = await request(app).get("/api/health");
     expect(health.status).toBe(200);

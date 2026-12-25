@@ -7,6 +7,9 @@ import {
   S3Client,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import fs from "node:fs";
+import { pipeline } from "node:stream/promises";
+import type { Readable } from "node:stream";
 import { config, isR2Configured } from "../config.js";
 
 export type BucketKind = "public" | "private";
@@ -35,6 +38,10 @@ export interface ObjectStorage {
   readPrefix?(bucket: BucketKind, key: string, bytes: number): Promise<Buffer>;
   /** Copia um objeto do bucket privado para o público (mesma chave). */
   copyPrivateToPublic(key: string): Promise<void>;
+  /** Baixa o objeto inteiro para um arquivo local (limpeza de metadados). Opcional nos testes. */
+  downloadToFile?(bucket: BucketKind, key: string, filePath: string): Promise<void>;
+  /** Envia um arquivo local para o bucket; devolve o tamanho final. Opcional nos testes. */
+  uploadFromFile?(bucket: BucketKind, key: string, filePath: string, contentType: string): Promise<number>;
   remove(bucket: BucketKind, key: string): Promise<void>;
   publicUrl(key: string): string;
 }
@@ -134,6 +141,25 @@ class R2ObjectStorage implements ObjectStorage {
         CopySource: `${config.r2.privateBucket}/${encodeURIComponent(key).replace(/%2F/g, "/")}`,
       })
     );
+  }
+
+  async downloadToFile(bucket: BucketKind, key: string, filePath: string): Promise<void> {
+    const out = await this.s3().send(new GetObjectCommand({ Bucket: this.bucketName(bucket), Key: key }));
+    await pipeline(out.Body as Readable, fs.createWriteStream(filePath));
+  }
+
+  async uploadFromFile(bucket: BucketKind, key: string, filePath: string, contentType: string): Promise<number> {
+    const size = (await fs.promises.stat(filePath)).size;
+    await this.s3().send(
+      new PutObjectCommand({
+        Bucket: this.bucketName(bucket),
+        Key: key,
+        Body: fs.createReadStream(filePath),
+        ContentType: contentType,
+        ContentLength: size,
+      })
+    );
+    return size;
   }
 
   async remove(bucket: BucketKind, key: string): Promise<void> {

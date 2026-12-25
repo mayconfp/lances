@@ -239,7 +239,8 @@ export function createPaymentRouter(limiter: SlidingWindowRateLimiter) {
     const providerName = String(req.params.provider);
     const adapter = gatewayRegistry.getByName(providerName);
     if (!adapter) {
-      res.status(404).json({ error: "Provedor desconhecido" });
+      // Mesma resposta de uma assinatura errada: ninguém descobre por aqui qual intermediário está ativo.
+      res.status(401).json({ error: "Assinatura inválida" });
       return;
     }
 

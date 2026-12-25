@@ -262,7 +262,8 @@ describe("Mídia no R2, revshare de afiliado e saques", () => {
         sizeBytes: 4000,
       });
       const signed = fake.presigned[fake.presigned.length - 1]!;
-      expect(signed).toMatchObject({ bucket: "public", type: "image/webp", size: 4000 });
+      // Chega primeiro na área de espera (privada); só vai ao público depois da limpeza.
+      expect(signed).toMatchObject({ bucket: "private", type: "image/webp", size: 4000 });
       expect(up.key).toMatch(/^produtos\/\d{4}\/\d{2}\/[0-9a-f-]{36}\.webp$/);
 
       const done = await request(app)
@@ -270,6 +271,8 @@ describe("Mídia no R2, revshare de afiliado e saques", () => {
         .set("Cookie", admin.cookie);
       expect(done.status).toBe(200);
       expect(done.body.publicUrl).toBe(`https://midia.test/${up.key}`);
+      expect(fake.objects.has(`public/${up.key}`)).toBe(true);
+      expect(fake.objects.has(`private/${up.key}`)).toBe(false);
     });
 
     it("complete recusa arquivo que não chegou ou que é maior do que o declarado", async () => {
@@ -292,7 +295,7 @@ describe("Mídia no R2, revshare de afiliado e saques", () => {
         .post(`/api/uploads/${big.uploadId}/complete`)
         .set("Cookie", admin.cookie);
       expect(res.status).toBe(400);
-      expect(fake.removed).toContain(`public/${big.key}`);
+      expect(fake.removed).toContain(`private/${big.key}`);
 
       // Outro usuário não conclui o envio de ninguém
       const other = await createUser({ role: "admin" });

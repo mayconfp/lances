@@ -7,6 +7,7 @@ import type {
 import type pg from "pg";
 import { AppError, badRequest, conflict, forbidden, notFound } from "../core/errors.js";
 import { pool } from "../db/pool.js";
+import { MediaSanitizeError, sanitizeAndPublish } from "./media-sanitize.service.js";
 import { type BucketKind, getObjectStorage } from "./storage.service.js";
 
 const MB = 1024 * 1024;
@@ -172,15 +173,17 @@ export async function createPresignedUpload(input: {
     `${crypto.randomUUID()}.${ext}`,
   ].join("/");
 
+  // Todo envio chega primeiro na área de espera (bucket privado). Só depois de tirar
+  // GPS/modelo do aparelho o arquivo vai para o destino final (completeUpload).
   const ins = await pool.query(
     `INSERT INTO media_uploads (owner_user_id, purpose, bucket, object_key, content_type, size_bytes, ref_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)
+     VALUES ($1, $2, 'private', $3, $4, $5, $6)
      RETURNING id`,
-    [input.userId, input.purpose, rule.bucket, key, contentType, input.sizeBytes, input.refId || null]
+    [input.userId, input.purpose, key, contentType, input.sizeBytes, input.refId || null]
   );
 
   const uploadUrl = await storage.presignPut(
-    rule.bucket,
+    "private",
     key,
     contentType,
     input.sizeBytes,
@@ -227,12 +230,31 @@ export async function completeUpload(userId: string, uploadId: string): Promise<
     throw badRequest("O arquivo recebido não confere com o que foi declarado. Envie novamente.");
   }
 
-  const publicUrl = bucket === "public" ? storage.publicUrl(key) : null;
+  // Tira GPS, modelo do aparelho e data do arquivo e só então grava no destino final.
+  const rule = MEDIA_RULES[String(row.purpose) as MediaUploadPurpose];
+  const finalBucket: BucketKind = rule ? rule.bucket : bucket;
+  let finalSize = info.sizeBytes;
+  if (bucket === "private") {
+    try {
+      const out = await sanitizeAndPublish(storage, key, finalBucket, declaredType);
+      if (out.sizeBytes !== null) finalSize = out.sizeBytes;
+    } catch (err) {
+      console.error(`[midia] não foi possível limpar o envio ${uploadId}:`, err);
+      await storage.remove("private", key).catch(() => undefined);
+      await pool.query(`UPDATE media_uploads SET status = 'deleted' WHERE id = $1`, [uploadId]);
+      if (err instanceof MediaSanitizeError) {
+        throw badRequest("Não conseguimos processar este arquivo. Tente enviar outro (foto ou vídeo do celular).");
+      }
+      throw err;
+    }
+  }
+
+  const publicUrl = finalBucket === "public" ? storage.publicUrl(key) : null;
   await pool.query(
     `UPDATE media_uploads
-     SET status = 'ready', completed_at = NOW(), size_bytes = $2, public_url = $3
+     SET status = 'ready', completed_at = NOW(), size_bytes = $2, public_url = $3, bucket = $4
      WHERE id = $1 AND status = 'pending'`,
-    [uploadId, info.sizeBytes, publicUrl]
+    [uploadId, finalSize, publicUrl, finalBucket]
   );
   return { uploadId, publicUrl };
 }
