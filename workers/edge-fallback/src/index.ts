@@ -41,10 +41,10 @@ export const DATACENTER_ASNS = new Set<number>([
 export const DATACENTER_ORG_REGEX =
   /\b(amazon|aws|google cloud|microsoft corporation|azure|digitalocean|hetzner|ovh|contabo|linode|vultr|choopa|oracle|hostinger|locaweb|kinghost|scaleway|leaseweb|m247|datacamp|cdn77|clouvider|colocrossing|psychz|upcloud|kamatera|hostgator|godaddy|ionos|alibaba|tencent|huawei cloud|bright data|luminati|oxylabs|smartproxy|iproyal|packetstream)\b/i;
 
-// Captura crawlers e previewers da Meta/WhatsApp, preservando clientes reais
-// clicando em links dentro do app mobile do Instagram em rede residencial/móvel.
+// Captura crawlers, fetchers e previewers oficiais, legados e internos da Meta/Facebook/Muse/WhatsApp,
+// preservando clientes reais clicando em links dentro do app mobile do Instagram em rede residencial/móvel.
 export const META_CRAWLER_UA_REGEX =
-  /facebookexternalhit|facebookcatalog|facebot|meta-external|meta-webindexer|^\s*whatsapp\/|whatsapp\/[\d.]+$/i;
+  /facebookexternalhit|facebookexternalua|facebookcatalog|facebookplatform|facebooksecurity|facebookscraper|facebookbot|facebot|meta-externalagent|meta-externalfetcher|meta-externalads|meta-external|meta-webindexer|meta-inspector|hatchfeed|agent\.meta\.ai|\bmuse[-\/]|visionutils|^\s*whatsapp\/|whatsapp\/[\d.]+$/i;
 
 export const GENERIC_BOT_REGEX =
   /bot|crawler|spider|headless|playwright|puppeteer|selenium|webdriver|phantomjs|lighthouse|preview|facebookexternalhit|telegrambot|twitterbot|slackbot|discordbot|linkedinbot|embedly|scrape|scrapy|curl|wget|python-requests|python-urllib|aiohttp|httpx|go-http-client|node-fetch|undici|axios|okhttp|apache-httpclient|postmanruntime|insomnia|jsdom|colly|zgrab|masscan|nmap|nikto|sqlmap|nuclei|ffuf|gobuster/i;
@@ -94,7 +94,11 @@ const ROBOTS_TXT = [
   "Disallow: /",
   "User-agent: meta-externalfetcher",
   "Disallow: /",
+  "User-agent: meta-externalads",
+  "Disallow: /",
   "User-agent: meta-webindexer",
+  "Disallow: /",
+  "User-agent: HatchFeed",
   "Disallow: /",
   "User-agent: FacebookBot",
   "Disallow: /",
@@ -209,23 +213,31 @@ const PAGES: Record<string, PageMeta> = {
   },
 };
 
+function hasSessionCookie(request: Request): boolean {
+  const cookie = request.headers.get("Cookie") || "";
+  return /(?:^|;\s*)(?:__Host-)?lp_session=/.test(cookie);
+}
+
 export function isAutomatedApiClient(request: Request): boolean {
   const ua = request.headers.get("User-Agent") || "";
   const cf = ((request as Request & { cf?: CfProperties }).cf || {}) as CfProperties;
   const asn = typeof cf.asn === "number" ? cf.asn : undefined;
   const asOrg = String(cf.asOrganization || "");
   const secChUa = String(request.headers.get("Sec-Ch-Ua") || "");
+  const isAuthenticated = hasSessionCookie(request);
 
   return (
     !ua ||
     /headlesschrome/i.test(secChUa) ||
-    (asn !== undefined && (META_ASNS.has(asn) || DATACENTER_ASNS.has(asn))) ||
+    (asn !== undefined && META_ASNS.has(asn)) ||
     META_ORG_REGEX.test(asOrg) ||
-    DATACENTER_ORG_REGEX.test(asOrg) ||
     META_CRAWLER_UA_REGEX.test(ua) ||
     GENERIC_BOT_REGEX.test(ua) ||
     EXTRA_AGENT_AND_CRAWLER_REGEX.test(ua) ||
-    Boolean(cf.botManagement?.verifiedBot)
+    Boolean(cf.botManagement?.verifiedBot) ||
+    (!isAuthenticated &&
+      ((asn !== undefined && DATACENTER_ASNS.has(asn)) ||
+        DATACENTER_ORG_REGEX.test(asOrg)))
   );
 }
 
@@ -243,6 +255,7 @@ export function computeBotScore(request: Request): number {
   const secChUa = String(request.headers.get("Sec-Ch-Ua") || "");
   const upgradeInsecureRequests = request.headers.get("Upgrade-Insecure-Requests");
   const httpProtocol = String(cf.httpProtocol || "");
+  const isAuthenticated = hasSessionCookie(request);
 
   let score = 0;
 
@@ -250,7 +263,11 @@ export function computeBotScore(request: Request): number {
   if ((asn !== undefined && META_ASNS.has(asn)) || META_ORG_REGEX.test(asOrg)) {
     score += 80;
   }
-  if ((asn !== undefined && DATACENTER_ASNS.has(asn)) || DATACENTER_ORG_REGEX.test(asOrg)) {
+  if (
+    !isAuthenticated &&
+    ((asn !== undefined && DATACENTER_ASNS.has(asn)) ||
+      DATACENTER_ORG_REGEX.test(asOrg))
+  ) {
     score += 65;
   }
   if (META_CRAWLER_UA_REGEX.test(ua)) score += 70;
@@ -266,7 +283,7 @@ export function computeBotScore(request: Request): number {
   if (!ua) score += 50;
   if (/headlesschrome/i.test(secChUa)) score += 80;
   if ((httpProtocol === "HTTP/1.0" || httpProtocol === "HTTP/1.1") && ua.includes("Mozilla/5.0")) {
-    score += 35;
+    score += 20;
   }
   if (accept && !accept.includes("text/html")) {
     score += 35;
