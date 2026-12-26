@@ -276,3 +276,128 @@ describe("Navegadores reais, WebViews e calibragem HTTP/1.1", () => {
     });
   }
 });
+
+describe("Pipeline fetch() — garantia de ZERO chamadas à VPS para bots", () => {
+  const env = {
+    SITE_ORIGIN: "https://globalnexus.sbs",
+    BRAND_NAME: "Lance Pro",
+    OG_IMAGE_PATH: "/og-image.png",
+  };
+  const ctx = {
+    waitUntil() {},
+    passThroughOnException() {},
+  };
+
+  async function callWorker(req) {
+    let originCalls = 0;
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async () => {
+      originCalls += 1;
+      return new Response("ORIGIN_OK", { status: 200 });
+    };
+    try {
+      const res = await mod.default.fetch(req, env, ctx);
+      return { res, originCalls };
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  }
+
+  for (const ua of [
+    "AdsBot-Google-Mobile",
+    "meta-externalads/1.1",
+    "HatchFeed/1.0 (+https://agent.meta.ai; link preview)",
+    "ChatGPT-User/1.0",
+    "adidxbot/2.0",
+    "BingPreview/1.0b",
+    "facebookexternalua",
+  ]) {
+    it(`GET / e HEAD / retornam HTML estático com 0 chamadas à VPS e sem x-edge-crawler: ${ua}`, async () => {
+      const rGet = await callWorker(makeReq(ua));
+      assert.equal(rGet.originCalls, 0);
+      assert.equal(rGet.res.status, 200);
+      assert.equal(rGet.res.headers.get("x-edge-crawler"), null);
+      const body = await rGet.res.text();
+      assert.match(body, /<h1>Lance Pro — Disputas ao vivo<\/h1>/);
+
+      const reqHead = new Request("https://globalnexus.sbs/leiloes", {
+        method: "HEAD",
+        headers: { "User-Agent": ua },
+      });
+      Object.defineProperty(reqHead, "cf", { value: { country: "BR", httpProtocol: "HTTP/2" } });
+      const rHead = await callWorker(reqHead);
+      assert.equal(rHead.originCalls, 0);
+      assert.equal(rHead.res.status, 200);
+      assert.equal((await rHead.res.text()).length, 0);
+    });
+  }
+
+  it("bloqueia métodos não-GET/HEAD de bots (POST/DELETE) com 403 e 0 chamadas à VPS", async () => {
+    for (const method of ["POST", "DELETE"]) {
+      const req = new Request("https://globalnexus.sbs/", {
+        method,
+        headers: { "User-Agent": "AdsBot-Google" },
+      });
+      Object.defineProperty(req, "cf", { value: { country: "US", httpProtocol: "HTTP/2" } });
+      const { res, originCalls } = await callWorker(req);
+      assert.equal(originCalls, 0);
+      assert.equal(res.status, 403);
+    }
+  });
+
+  it("bloqueia estáticos (.svg/.ico/.xml), /_next/*, /api/* e WebSocket de bots com 403 e 0 chamadas à VPS", async () => {
+    const blockedUrls = [
+      ["https://globalnexus.sbs/products/iphone-17-pro-max.svg", {}],
+      ["https://globalnexus.sbs/favicon.ico", {}],
+      ["https://globalnexus.sbs/sitemap.xml", {}],
+      ["https://globalnexus.sbs/_next/static/chunk.js", {}],
+      ["https://globalnexus.sbs/api/auctions", {}],
+      ["https://globalnexus.sbs/ws", { Upgrade: "websocket" }],
+    ];
+    for (const [url, extra] of blockedUrls) {
+      const { res, originCalls } = await callWorker(makeReq("meta-externalads/1.1", extra, { country: "US", httpProtocol: "HTTP/2" }, url));
+      assert.equal(originCalls, 0, `origin chamado para ${url}`);
+      assert.equal(res.status, 403, `status inesperado para ${url}`);
+    }
+  });
+
+  it("serve /og-image.png e /robots.txt com 200 e 0 chamadas à VPS", async () => {
+    const rOg = await callWorker(makeReq("facebookexternalhit/1.1", {}, { country: "US", httpProtocol: "HTTP/2" }, "https://globalnexus.sbs/og-image.png"));
+    assert.equal(rOg.originCalls, 0);
+    assert.equal(rOg.res.status, 200);
+    assert.equal(rOg.res.headers.get("content-type"), "image/png");
+
+    const rRobots = await callWorker(makeReq("GPTBot/1.0", {}, { country: "US", httpProtocol: "HTTP/2" }, "https://globalnexus.sbs/robots.txt"));
+    assert.equal(rRobots.originCalls, 0);
+    assert.equal(rRobots.res.status, 200);
+    assert.match(await rRobots.res.text(), /\/arquivo-interno/);
+  });
+
+  it("webhook PIX: recusa GET (405, 0 chamadas à VPS) e preserva POST mesmo de datacenter", async () => {
+    const rGet = await callWorker(makeReq("curl/8.0", {}, { country: "US", httpProtocol: "HTTP/2" }, "https://globalnexus.sbs/api/webhooks/payments/veno"));
+    assert.equal(rGet.originCalls, 0);
+    assert.equal(rGet.res.status, 405);
+
+    const reqPost = new Request("https://globalnexus.sbs/api/webhooks/payments/veno", {
+      method: "POST",
+      headers: { "User-Agent": "axios/1.7" },
+    });
+    Object.defineProperty(reqPost, "cf", { value: { country: "US", httpProtocol: "HTTP/2", asn: 16509, asOrganization: "Amazon.com, Inc." } });
+    const rPost = await callWorker(reqPost);
+    assert.equal(rPost.originCalls, 1);
+    assert.equal(rPost.res.status, 200);
+  });
+
+  it("permite navegador real BR em /, estático (.svg) e WebSocket (/ws)", async () => {
+    const chromeHdrs = { "Sec-Fetch-Mode": "navigate", "Sec-Ch-Ua": '"Chromium";v="131"' };
+    for (const [url, extra] of [
+      ["https://globalnexus.sbs/", chromeHdrs],
+      ["https://globalnexus.sbs/products/iphone-17-pro-max.svg", { ...chromeHdrs, Accept: "image/svg+xml" }],
+      ["https://globalnexus.sbs/ws", { ...chromeHdrs, Upgrade: "websocket" }],
+    ]) {
+      const { res, originCalls } = await callWorker(makeReq("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", extra, { country: "BR", httpProtocol: "HTTP/2", asn: 28573, asOrganization: "CLARO S.A." }, url));
+      assert.equal(originCalls, 1, `origin não chamado para ${url}`);
+      assert.equal(res.status, 200);
+    }
+  });
+});

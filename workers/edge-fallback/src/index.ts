@@ -49,11 +49,11 @@ export const META_CRAWLER_UA_REGEX =
 export const GENERIC_BOT_REGEX =
   /bot|crawler|spider|headless|playwright|puppeteer|selenium|webdriver|phantomjs|lighthouse|preview|facebookexternalhit|telegrambot|twitterbot|slackbot|discordbot|linkedinbot|embedly|scrape|scrapy|curl|wget|python-requests|python-urllib|aiohttp|httpx|go-http-client|node-fetch|undici|axios|okhttp|apache-httpclient|postmanruntime|insomnia|jsdom|colly|zgrab|masscan|nmap|nikto|sqlmap|nuclei|ffuf|gobuster/i;
 
-// Agentes de IA on-demand, crawlers especiais do Google (sem "bot" no nome),
+// Agentes de IA on-demand, crawlers especiais do Google/Bing (sem "bot" no nome),
 // previewers sociais, auditores de SEO/performance, monitores e scanners.
 // Não inclui "bytedance" nem "instagram" para preservar WebViews reais de celular.
 export const EXTRA_AGENT_AND_CRAWLER_REGEX =
-  /chatgpt-user|oai-searchbot|claude-user|claude-web|perplexity-user|mistralai-user|google-extended|google-cloudvertexbot|googleother|applebot-extended|bytespider|tiktokspider|ccbot|cohere-ai|diffbot|duckassistbot|petalbot|timpibot|webzio-extended|adsbot-google|mediapartners-google|storebot-google|google-safety|google-inspectiontool|google-read-aloud|apis-google|feedfetcher-google|google-site-verification|googleproducer|google-adwords|google-pagerenderer|google-favicon|snapchat|pinterest|vkshare|quora link preview|flipboardproxy|skypeuripreview|viber|line-poker|kakaotalk-scrap|gtmetrix|pingdom|statuscake|datadog|newrelic|uptimerobot|checkly|site24x7|freshping|hetrixtools|w3c_validator|validator\.nu|screaming frog|ahrefs|semrush|mj12|dotbot|rogerbot|blexbot|dataforseo|censys|shodan|internetmeasurement|expanse|rapid7|qualys/i;
+  /chatgpt-user|oai-searchbot|claude-user|claude-web|perplexity-user|mistralai-user|google-extended|google-cloudvertexbot|googleother|applebot-extended|bytespider|tiktokspider|ccbot|cohere-ai|diffbot|duckassistbot|petalbot|timpibot|webzio-extended|adsbot-google-mobile-apps|adsbot-google-mobile|adsbot-google|mediapartners-google|storebot-google|google-safety|google-inspectiontool|google-read-aloud|google-ads-creatives-assistant|google-ads-overview|google-adwords-instant|google-hoteladsverifier|duplexweb-google|apis-google|feedfetcher-google|google-site-verification|googleproducer|google-adwords|google-pagerenderer|google-favicon|bingpreview|adidxbot|msnbot|slurp|yandex|baiduspider|ia_archiver|snapchat|pinterest|vkshare|quora link preview|flipboardproxy|skypeuripreview|viber|line-poker|kakaotalk-scrap|gtmetrix|pingdom|statuscake|datadog|newrelic|uptimerobot|checkly|site24x7|freshping|hetrixtools|w3c_validator|validator\.nu|screaming frog|ahrefs|semrush|mj12|dotbot|rogerbot|blexbot|dataforseo|censys|shodan|internetmeasurement|expanse|rapid7|qualys/i;
 
 const ROBOTS_TXT = [
   "User-agent: GPTBot",
@@ -426,58 +426,107 @@ function renderFallbackHtml(
 </html>`;
 }
 
+function getEdgeCache(): Cache | null {
+  return typeof caches !== "undefined" && caches?.default ? caches.default : null;
+}
+
+async function serveStaticBotHtml(
+  request: Request,
+  url: URL,
+  env: Env,
+  ctx: ExecutionContext
+): Promise<Response> {
+  const responseHeaders: Record<string, string> = {
+    "content-type": "text/html; charset=utf-8",
+    "cache-control": "private, max-age=300",
+    vary: "User-Agent, Accept-Language",
+    "x-content-type-options": "nosniff",
+  };
+
+  if (request.method === "HEAD") {
+    return new Response(null, { status: 200, headers: responseHeaders });
+  }
+
+  const normalizedPath = normalizePath(url.pathname);
+  const edgeCache = getEdgeCache();
+  const cacheKey = new Request(
+    `https://edge-bot-cache.internal${normalizedPath}`,
+    { method: "GET" }
+  );
+  if (edgeCache) {
+    const cached = await edgeCache.match(cacheKey);
+    if (cached) {
+      return new Response(cached.body, {
+        status: 200,
+        headers: responseHeaders,
+      });
+    }
+  }
+
+  const origin = (env.SITE_ORIGIN || url.origin).replace(/\/+$/, "");
+  const brandName = env.BRAND_NAME || "Lance Pro";
+  const ogImagePath = env.OG_IMAGE_PATH || "/og-image.png";
+  const ogImageUrl = ogImagePath.startsWith("http")
+    ? ogImagePath
+    : `${origin}${ogImagePath.startsWith("/") ? "" : "/"}${ogImagePath}`;
+  const canonicalUrl = `${origin}${normalizedPath}`;
+  const meta = PAGES[normalizedPath] ?? PAGES["/"];
+
+  const html = renderFallbackHtml(meta, canonicalUrl, ogImageUrl, brandName);
+  if (edgeCache) {
+    ctx.waitUntil(
+      edgeCache.put(
+        cacheKey,
+        new Response(html, {
+          status: 200,
+          headers: {
+            "content-type": "text/html; charset=utf-8",
+            "cache-control": "public, s-maxage=600",
+          },
+        })
+      )
+    );
+  }
+
+  return new Response(html, {
+    status: 200,
+    headers: responseHeaders,
+  });
+}
+
 async function handlePublicApiRequest(
   request: Request,
   url: URL,
   ctx: ExecutionContext
 ): Promise<Response> {
   const pathname = url.pathname;
-
-  // Webhooks de pagamento (ex.: Veno HMAC) passam 100% intactos.
-  if (pathname.startsWith("/api/webhooks/")) {
-    return fetch(request);
-  }
-
-  // Bloqueia automações/crawlers explícitos na borda antes de tocar Node.js/PostgreSQL.
-  if (isAutomatedApiClient(request)) {
-    return new Response(
-      JSON.stringify({ error: "Acesso automatizado bloqueado na borda" }),
-      {
-        status: 403,
-        headers: {
-          "content-type": "application/json; charset=utf-8",
-          "cache-control": "private, no-store",
-          "x-content-type-options": "nosniff",
-        },
-      }
-    );
-  }
-
   const cookieHeader = request.headers.get("Cookie") || "";
   const isAnon = !cookieHeader.includes("lp_session");
   const isCacheablePath = PUBLIC_CACHEABLE_API_PATHS.has(pathname);
 
   if (request.method === "GET" && isAnon && isCacheablePath) {
-    const edgeCache = caches.default;
+    const edgeCache = getEdgeCache();
     const cacheKey = new Request(
       `https://edge-api-cache.internal${pathname}${url.search}`,
       { method: "GET" }
     );
 
-    const cached = await edgeCache.match(cacheKey);
-    if (cached) {
-      const hitHeaders = new Headers(cached.headers);
-      hitHeaders.set("cache-control", "no-store");
-      hitHeaders.set("x-edge-cache", "HIT");
-      return new Response(cached.body, {
-        status: cached.status,
-        statusText: cached.statusText,
-        headers: hitHeaders,
-      });
+    if (edgeCache) {
+      const cached = await edgeCache.match(cacheKey);
+      if (cached) {
+        const hitHeaders = new Headers(cached.headers);
+        hitHeaders.set("cache-control", "no-store");
+        hitHeaders.set("x-edge-cache", "HIT");
+        return new Response(cached.body, {
+          status: cached.status,
+          statusText: cached.statusText,
+          headers: hitHeaders,
+        });
+      }
     }
 
     const originRes = await fetch(request);
-    if (originRes.status === 200 && !originRes.headers.has("Set-Cookie")) {
+    if (edgeCache && originRes.status === 200 && !originRes.headers.has("Set-Cookie")) {
       const toCacheHeaders = new Headers(originRes.headers);
       toCacheHeaders.set("cache-control", "public, s-maxage=2");
       const toCache = new Response(originRes.clone().body, {
@@ -511,11 +560,33 @@ export default {
     const url = new URL(request.url);
     const pathname = url.pathname;
 
-    // 1. Serve /og-image.png direto da borda (zero 404 / zero carga na VPS).
-    if (
-      (request.method === "GET" || request.method === "HEAD") &&
-      pathname === "/og-image.png"
-    ) {
+    // 1. Webhooks de pagamento (ex.: Veno HMAC) têm prioridade máxima: só POST passa à VPS.
+    if (pathname.startsWith("/api/webhooks/")) {
+      if (request.method !== "POST") {
+        return new Response("Method Not Allowed", {
+          status: 405,
+          headers: {
+            allow: "POST",
+            "cache-control": "private, no-store",
+            "x-content-type-options": "nosniff",
+          },
+        });
+      }
+      return fetch(request);
+    }
+
+    // 2. Serve /og-image.png e /robots.txt direto da memória na borda (zero carga na VPS).
+    if (pathname === "/og-image.png") {
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        return new Response("Method Not Allowed", {
+          status: 405,
+          headers: {
+            allow: "GET, HEAD",
+            "cache-control": "private, no-store",
+            "x-content-type-options": "nosniff",
+          },
+        });
+      }
       const body = request.method === "HEAD" ? null : getOgImageBytes();
       return new Response(body, {
         status: 200,
@@ -527,11 +598,17 @@ export default {
       });
     }
 
-    // 1b. Serve /robots.txt direto da borda (mantém armadilha /arquivo-interno e zera carga na VPS).
-    if (
-      (request.method === "GET" || request.method === "HEAD") &&
-      pathname === "/robots.txt"
-    ) {
+    if (pathname === "/robots.txt") {
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        return new Response("Method Not Allowed", {
+          status: 405,
+          headers: {
+            allow: "GET, HEAD",
+            "cache-control": "private, no-store",
+            "x-content-type-options": "nosniff",
+          },
+        });
+      }
       return new Response(request.method === "HEAD" ? null : ROBOTS_TXT, {
         status: 200,
         headers: {
@@ -542,9 +619,10 @@ export default {
       });
     }
 
-    // 1c. Bloqueia bots/crawlers/data centers tentando baixar bundles JS/CSS em /_next/*.
-    if (pathname.startsWith("/_next/")) {
-      if (isAutomatedApiClient(request)) {
+    // 3. Interceptação prioritária de bots, crawlers, agentes de IA e datacenters
+    //    ANTES de qualquer fetch(request), bypass de arquivos estáticos, /_next/*, /api/* ou WS.
+    if (isAutomatedApiClient(request)) {
+      if (request.method !== "GET" && request.method !== "HEAD") {
         return new Response("Forbidden", {
           status: 403,
           headers: {
@@ -554,15 +632,57 @@ export default {
           },
         });
       }
-      return fetch(request);
+
+      if (request.headers.get("Upgrade")?.toLowerCase() === "websocket") {
+        return new Response("Forbidden", {
+          status: 403,
+          headers: {
+            "content-type": "text/plain; charset=utf-8",
+            "cache-control": "private, no-store",
+            "x-content-type-options": "nosniff",
+          },
+        });
+      }
+
+      if (pathname.startsWith("/api/")) {
+        return new Response(
+          JSON.stringify({ error: "Acesso automatizado bloqueado na borda" }),
+          {
+            status: 403,
+            headers: {
+              "content-type": "application/json; charset=utf-8",
+              "cache-control": "private, no-store",
+              "x-content-type-options": "nosniff",
+            },
+          }
+        );
+      }
+
+      if (
+        pathname.startsWith("/_next/") ||
+        pathname === "/arquivo-interno" ||
+        pathname.startsWith("/arquivo-interno/") ||
+        STATIC_ASSET_REGEX.test(pathname)
+      ) {
+        return new Response("Forbidden", {
+          status: 403,
+          headers: {
+            "content-type": "text/plain; charset=utf-8",
+            "cache-control": "private, no-store",
+            "x-content-type-options": "nosniff",
+          },
+        });
+      }
+
+      return serveStaticBotHtml(request, url, env, ctx);
     }
 
-    // 2. Protege e faz micro-cache de 2s em APIs públicas (webhooks intactos).
+    // 4. Micro-cache de 2s em APIs públicas para navegadores reais anônimos.
     if (pathname.startsWith("/api/")) {
       return handlePublicApiRequest(request, url, ctx);
     }
 
-    // 3. Bypass para não-GET/HEAD, _next, WebSockets, honeypot e assets estáticos.
+    // 5. Bypass para não-GET/HEAD, _next, WebSockets, honeypot e assets estáticos de usuários reais.
     if (shouldBypass(request, url)) {
       return fetch(request);
     }
@@ -571,66 +691,17 @@ export default {
     const normalizedPath = normalizePath(pathname);
     const origin = (env.SITE_ORIGIN || url.origin).replace(/\/+$/, "");
 
-    // 4. Fallback HTML estático na borda para bots, crawlers, previewers e HEAD.
+    // 6. Fallback HTML estático na borda para requisições HTML heurísticas (score >= THRESHOLD).
     if (score >= THRESHOLD) {
-      const responseHeaders: Record<string, string> = {
-        "content-type": "text/html; charset=utf-8",
-        "cache-control": "private, max-age=300",
-        vary: "User-Agent, Accept-Language",
-        "x-content-type-options": "nosniff",
-      };
-
-      if (request.method === "HEAD") {
-        return new Response(null, { status: 200, headers: responseHeaders });
-      }
-
-      const edgeCache = caches.default;
-      const cacheKey = new Request(
-        `https://edge-bot-cache.internal${normalizedPath}`,
-        { method: "GET" }
-      );
-      const cached = await edgeCache.match(cacheKey);
-      if (cached) {
-        return new Response(cached.body, {
-          status: 200,
-          headers: responseHeaders,
-        });
-      }
-
-      const brandName = env.BRAND_NAME || "Lance Pro";
-      const ogImagePath = env.OG_IMAGE_PATH || "/og-image.png";
-      const ogImageUrl = ogImagePath.startsWith("http")
-        ? ogImagePath
-        : `${origin}${ogImagePath.startsWith("/") ? "" : "/"}${ogImagePath}`;
-      const canonicalUrl = `${origin}${normalizedPath}`;
-      const meta = PAGES[normalizedPath] ?? PAGES["/"];
-
-      const html = renderFallbackHtml(meta, canonicalUrl, ogImageUrl, brandName);
-      ctx.waitUntil(
-        edgeCache.put(
-          cacheKey,
-          new Response(html, {
-            status: 200,
-            headers: {
-              "content-type": "text/html; charset=utf-8",
-              "cache-control": "public, s-maxage=600",
-            },
-          })
-        )
-      );
-
-      return new Response(html, {
-        status: 200,
-        headers: responseHeaders,
-      });
+      return serveStaticBotHtml(request, url, env, ctx);
     }
 
-    // 5. Evita 404 na VPS redirecionando /como-funciona para a rota real /bem-vindo.
+    // 7. Evita 404 na VPS redirecionando /como-funciona para a rota real /bem-vindo.
     if (normalizedPath === "/como-funciona") {
       return Response.redirect(`${origin}/bem-vindo`, 301);
     }
 
-    // 6. Pass-through transparente em streaming para navegadores reais.
+    // 8. Pass-through transparente em streaming para navegadores reais.
     const response = await fetch(request);
     const headers = new Headers(response.headers);
     appendVary(headers, ["User-Agent", "Accept-Language"]);
