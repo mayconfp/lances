@@ -9,29 +9,66 @@ export interface RateLimitResult {
   resetSeconds: number;
 }
 
+interface RateLimitBucket {
+  timestamps: number[];
+  expiresAt: number;
+}
+
 export class SlidingWindowRateLimiter {
-  private buckets = new Map<string, number[]>();
+  private buckets = new Map<string, RateLimitBucket>();
+  private readonly maxBuckets: number;
+  private readonly pruneThreshold: number;
+
+  constructor(maxBuckets = 20_000) {
+    this.maxBuckets = Math.max(100, maxBuckets);
+    this.pruneThreshold = Math.min(5_000, Math.floor(this.maxBuckets * 0.75));
+  }
+
+  get size(): number {
+    return this.buckets.size;
+  }
+
+  private pruneExpired(now: number) {
+    for (const [k, bucket] of this.buckets.entries()) {
+      if (bucket.expiresAt <= now) this.buckets.delete(k);
+    }
+  }
+
+  private setBucket(key: string, bucket: RateLimitBucket) {
+    // Reinsert so Map iteration order tracks least-recently-used keys first.
+    this.buckets.delete(key);
+    this.buckets.set(key, bucket);
+  }
 
   consume(key: string, limit: number, windowMs: number): RateLimitResult {
     const now = Date.now();
     const cutoff = now - windowMs;
-    const prev = this.buckets.get(key) || [];
+    const prev = this.buckets.get(key)?.timestamps ?? [];
     const active = prev.filter((ts) => ts > cutoff);
 
     if (active.length >= limit) {
       const oldest = active[0] || now;
       const resetSeconds = Math.max(1, Math.ceil((oldest + windowMs - now) / 1000));
-      this.buckets.set(key, active);
+      const newest = active[active.length - 1] ?? now;
+      this.setBucket(key, { timestamps: active, expiresAt: newest + windowMs });
       return { allowed: false, limit, remaining: 0, resetSeconds };
     }
 
     active.push(now);
-    this.buckets.set(key, active);
+    this.setBucket(key, { timestamps: active, expiresAt: now + windowMs });
 
-    // Light opportunistic pruning if map grows large
-    if (this.buckets.size > 5000) {
-      for (const [k, list] of this.buckets.entries()) {
-        if (list.every((ts) => ts <= cutoff)) this.buckets.delete(k);
+    if (this.buckets.size > this.pruneThreshold) {
+      this.pruneExpired(now);
+    }
+
+    if (this.buckets.size > this.maxBuckets) {
+      const toEvict =
+        this.buckets.size - this.maxBuckets + Math.max(1, Math.floor(this.maxBuckets * 0.1));
+      let evicted = 0;
+      for (const k of this.buckets.keys()) {
+        this.buckets.delete(k);
+        evicted += 1;
+        if (evicted >= toEvict) break;
       }
     }
 

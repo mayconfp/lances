@@ -183,5 +183,13 @@ export function validateCriticalSecrets() {
     if (config.paymentProvider === "veno" && !config.veno.webhookUrl) {
       throw new Error("VENO_WEBHOOK_URL é obrigatório em produção.");
     }
+    if (
+      process.env.ALLOW_NO_TURNSTILE !== "true" &&
+      (!config.turnstile.siteKey || !config.turnstile.secretKey)
+    ) {
+      throw new Error(
+        "TURNSTILE_SITE_KEY e TURNSTILE_SECRET_KEY são obrigatórios em produção (ou defina ALLOW_NO_TURNSTILE=true em emergência)."
+      );
+    }
   }
 }
